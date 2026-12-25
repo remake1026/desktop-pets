@@ -9,7 +9,7 @@ const iconPaths = {
   general: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="currentColor" stroke="none"/><circle cx="15" cy="17" r="3" fill="currentColor" stroke="none"/>',
 };
 let customAssetBaseUrl = '';
-let pickerImports = {}, pickerConfirmed = false, importingGif = false;
+let importingGif = false;
 const availableAssets = () => Object.keys(editing?.assets || draft.customAssets);
 const assetMetadata = asset => (editing?.assets || draft.customAssets)[asset];
 const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
@@ -275,7 +275,6 @@ function openEditor(id, trigger, enable = false) {
   pickerReturnFocus = trigger;
   pickerAsset = value.asset;
   editing.folder = assetMetadata(pickerAsset)?.folder;
-  pickerImports = {}; pickerConfirmed = false;
   const timed = f.group === 'schedule';
   showCardName();
   $('#gif-picker-help').textContent = timed
@@ -825,10 +824,6 @@ $('#confirm-folder-delete').onclick = () => {
     delete editing.assets[asset];
     replaceRemovedGif(editing.value, editing.f.id, asset, draft.features[editing.f.id]);
     pickerAsset = editing.value[editing.slot];
-    if (pickerImports[asset]) {
-      delete pickerImports[asset];
-      petConsole.discardGifs([asset]).catch(console.error);
-    }
   } else {
     editing.folders = editing.folders.filter(name => name !== folder);
     for (const item of Object.values(editing.assets)) {
@@ -954,8 +949,7 @@ function closeGifPicker() {
     button.replaceChildren();
     delete button.dataset.gif;
   }
-  if (!pickerConfirmed && Object.keys(pickerImports).length) petConsole.discardGifs(Object.keys(pickerImports)).catch(console.error);
-  pickerImports = {}; editing = null; library.replaceChildren(); menuTile = null; prepareLibrary();
+  editing = null; library.replaceChildren(); menuTile = null; prepareLibrary();
   if (pickerReturnFocus?.isConnected) pickerReturnFocus.focus({preventScroll:true});
 }
 $('#gif-picker').addEventListener('cancel', event => {
@@ -971,14 +965,18 @@ async function importGif(folder) {
   for (const selector of ['#import-gif', '#close-gif-picker', '#cancel-gif-picker', '#use-gif']) $(selector).disabled = true;
   $('#import-gif').textContent = '正在选择…'; $('#gif-import-error').hidden = true;
   try {
-    const imported = await petConsole.importGif(100 - availableAssets().length);
+    const imported = await petConsole.importGif(100 - availableAssets().length, folder);
     if (imported) {
       customAssetBaseUrl = imported.assetBaseUrl;
+      const saved = JSON.parse(baseline);
       for (const {asset, metadata} of imported.files) {
-        if (folder) metadata.folder = folder;
-        pickerImports[asset] = metadata;
-        editing.assets[asset] = metadata;
+        saved.customAssets[asset] = metadata;
+        draft.customAssets[asset] = { ...metadata };
+        if (!draft.gifFolders.includes(metadata.folder)) delete draft.customAssets[asset].folder;
+        editing.assets[asset] = { ...metadata };
+        if (folder) editing.assets[asset].folder = folder;
       }
+      baseline = JSON.stringify(saved);
       pickerAsset = editing.value[editing.slot] = imported.files[0].asset;
       $('#gif-search').value = '';
       renderGifLibrary(); updatePickerPreview();
@@ -997,7 +995,6 @@ async function importGif(folder) {
 $('#use-gif').addEventListener('click', () => {
   if (!editing || importingGif || !checkEditor(true)) return;
   const { f, value, adding } = editing;
-  pickerConfirmed = true;
   draft.gifFolders = editing.folders;
   const removedAssets = Object.keys(draft.customAssets).filter(id => !editing.assets[id]);
   for (const removed of removedAssets) {
@@ -1005,7 +1002,6 @@ $('#use-gif').addEventListener('click', () => {
       if (id !== f.id) replaceRemovedGif(feature, id, removed);
     }
   }
-  if (removedAssets.length) petConsole.discardGifs(removedAssets).catch(console.error);
   draft.customAssets = editing.assets;
   value.name = value.name.trim();
   if (!f.custom && value.name === features.find(item => item.id === f.id).name) delete value.name;

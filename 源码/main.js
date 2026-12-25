@@ -9,7 +9,6 @@ const appVersion = require("./package.json").version;
 const { readGifDuration } = require("./gif");
 const { randomUUID } = require("crypto");
 const { pathToFileURL } = require("url");
-const pendingGifImports = new Set();
 function customGifDirectory() { return path.join(app.getPath("userData"), "gifs"); }
 function customGifBaseUrl() { return pathToFileURL(customGifDirectory() + path.sep).href; }
 const { spawn } = require("child_process");
@@ -45,7 +44,7 @@ function readSettings() {
     if (error.code !== "ENOENT") settingsLoadError = "本地设置无法读取，暂时使用默认设置。原文件已保留；保存前可在设置目录中备份。";
   }
 }
-function persistSettings(next) {
+function persistSettings(next, { libraryOnly = false } = {}) {
   const validated = Settings.validate(next);
   for (const id of Object.keys(validated.customAssets)) {
     if (!fs.existsSync(path.join(customGifDirectory(), id))) throw new Error('自定义 GIF 文件找不到了，请重新选择后再保存。');
@@ -66,8 +65,8 @@ function persistSettings(next) {
     }
   }
   settings = validated;
-  for (const id of Object.keys(settings.customAssets)) pendingGifImports.delete(id);
   settingsLoadError = "";
+  if (libraryOnly) return settings;
   applyWindowSettings();
   for (const win of [petWindow, consoleWindow]) if (win && !win.isDestroyed()) win.webContents.send("settings:changed", settings);
   if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send("pet:music-state", musicState);
@@ -212,42 +211,38 @@ async function copyGif(chosen) {
   const durationMs = readGifDuration(data);
   const asset = `custom-${randomUUID()}.gif`;
   await fs.promises.writeFile(path.join(customGifDirectory(), asset), data, { flag: "wx", mode: 0o600 });
-  pendingGifImports.add(asset);
   return { asset, metadata: { name: path.basename(chosen).slice(0, 160), durationMs } };
 }
 
-ipcMain.handle("gif:import", async (event, remaining) => {
+ipcMain.handle("gif:import", async (event, remaining, folder) => {
   requireConsole(event);
   const result = await dialog.showOpenDialog(consoleWindow, {
     title: "选择 GIF 动画", buttonLabel: "导入 GIF", properties: ["openFile", "multiSelections"],
     filters: [{ name: "GIF 动画", extensions: ["gif"] }]
   });
   if (result.canceled || !result.filePaths.length) return null;
-  const limit = Math.min(remaining, 100 - Object.keys(settings.customAssets).length - pendingGifImports.size);
+  const limit = Math.min(remaining, 100 - Object.keys(settings.customAssets).length);
   if (!Number.isInteger(limit) || result.filePaths.length > limit)
     throw new Error(`本地素材最多保留 100 个 GIF，本次最多可导入 ${Math.max(0, limit)} 个。`);
   await fs.promises.mkdir(customGifDirectory(), { recursive: true });
   const files = [];
-  for (const chosen of result.filePaths) {
-    try {
+  try {
+    for (const chosen of result.filePaths) {
       files.push(await copyGif(chosen));
-    } catch (error) {
-      discardGifs(files.map(file => file.asset));
-      throw new Error(`${path.basename(chosen)} 导入失败，已取消本次导入。 ${error.message}`);
     }
+    // Commit only the new library entries, even if the editor has unsaved changes.
+    const customAssets = { ...settings.customAssets };
+    for (const { asset, metadata } of files) {
+      if (settings.gifFolders.includes(folder)) metadata.folder = folder;
+      customAssets[asset] = metadata;
+    }
+    persistSettings({ ...settings, customAssets }, { libraryOnly: true });
+  } catch (error) {
+    for (const { asset } of files) fs.rmSync(path.join(customGifDirectory(), asset), { force: true });
+    const failed = result.filePaths[files.length];
+    throw new Error(`${failed ? path.basename(failed) : 'GIF'} 导入失败，已取消本次导入。 ${error.message}`);
   }
   return { files, assetBaseUrl: customGifBaseUrl() };
-});
-function discardGifs(ids) {
-  for (const id of ids) {
-    if (!pendingGifImports.has(id) || Object.hasOwn(settings.customAssets, id)) continue;
-    fs.rmSync(path.join(customGifDirectory(), id), { force: true });
-    pendingGifImports.delete(id);
-  }
-}
-ipcMain.handle("gif:discard", (event, ids) => {
-  requireConsole(event);
-  if (Array.isArray(ids)) discardGifs(ids);
 });
 ipcMain.handle("settings:save", (event, next) => {
   requireConsole(event);

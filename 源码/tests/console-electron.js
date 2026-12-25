@@ -212,12 +212,12 @@ if (!process.versions.electron) {
       await evaluate('document.querySelector("[data-edit=hover]").focus(); document.querySelector("[data-edit=hover]").click(); void 0;');
       assert.equal(await evaluate('document.querySelector("#gif-picker").open'), true);
       assert.equal(await evaluate('$(".toolbar").textContent'), '');
-      assert.equal(await evaluate('document.querySelectorAll(".gif-option").length'), 0);
-      assert.ok(await evaluate('!$("#gif-empty").hidden'));
+      assert.equal(await evaluate('document.querySelectorAll(".gif-option").length'), 1);
+      assert.ok(await evaluate('$("#gif-empty").hidden'));
       await evaluate('$("#new-folder").click(); void 0;');
       assert.deepEqual(await evaluate('editing.folders'), ['新建文件夹']);
       assert.ok(await evaluate('!$("#rename-item-dialog").open && !$("#new-folder").disabled'));
-      assert.ok(await evaluate('$("#gif-library").querySelectorAll("button").length === 1'));
+      assert.ok(await evaluate('$("#gif-library").querySelectorAll("button").length === 2'));
       await capture('gif-folder-new.png');
       await still();
       await assertLooping('#picker-preview-image',1760);
@@ -270,11 +270,18 @@ if (!process.versions.electron) {
       console.log('PASS: real Electron settings IPC, local persistence, animation replacement, disabled interaction');
       await evaluate('document.querySelector("[data-edit=hover]").click(); document.querySelector("#import-gif").click(); void 0;');
       await until(() => evaluate('!importingGif'), 'local import');
-      const canceledId = await evaluate('pickerAsset');
-      assert.ok(canceledId.startsWith('custom-'));
+      const retainedId = await evaluate('pickerAsset');
+      assert.ok(retainedId.startsWith('custom-'));
       assert.equal(await evaluate('draft.features.hover.asset'), rootId);
       await evaluate('document.querySelector("#cancel-gif-picker").click(); void 0;');
-      await until(async () => !fs.existsSync(path.join(app.getPath('userData'), 'gifs', canceledId)), 'canceled copy removed');
+      assert.ok(fs.existsSync(path.join(app.getPath('userData'), 'gifs', retainedId)));
+      assert.equal(await evaluate('isDirty()'), false);
+      api.readSettings();
+      assert.ok(api.getSettings().customAssets[retainedId]);
+      assert.equal(api.getSettings().features.hover.asset, rootId);
+      await evaluate('$("[data-edit=hover]").click(); void 0;');
+      assert.ok(await evaluate(`!!$('[data-asset="${retainedId}"]')`));
+      await evaluate('$("#close-gif-picker").click(); void 0;');
       await evaluate('$("[data-edit=hover]").click(); $("#new-folder").click(); $(".folder-tile").dispatchEvent(new MouseEvent("contextmenu", {bubbles:true})); $("#rename-folder").click(); $("#item-name").value="日常"; $("#rename-item-form").requestSubmit(); $(".folder-tile[data-folder]").click(); $("#import-gif").click(); void 0;');
       await until(() => evaluate('!importingGif'), 'local import again');
       await until(() => evaluate('document.querySelector("#picker-preview-image").naturalWidth > 0'), 'imported GIF preview');
@@ -299,11 +306,10 @@ if (!process.versions.electron) {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [fixture, secondFile] });
       await evaluate('$("[data-edit=hover]").click(); $("#back-folder").click(); $("#import-gif").click(); void 0;');
       await until(() => evaluate('!importingGif'), 'multiple imports');
-      assert.equal(await evaluate('Object.keys(pickerImports).length'), 2);
-      const batch = await evaluate('Object.keys(pickerImports)');
+      const batch = await evaluate('Object.keys(editing.assets).slice(-2)');
       assert.equal(await evaluate('pickerAsset'), batch[0]);
       await evaluate(`(() => {
-        const [first, second] = Object.keys(pickerImports).map(id => $('[data-asset="' + id + '"]'));
+        const [first, second] = Object.keys(editing.assets).slice(-2).map(id => $('[data-asset="' + id + '"]'));
         const folder = $('[data-folder]');
         second.dispatchEvent(new MouseEvent('click', {bubbles:true, metaKey:true}));
         const dataTransfer = new DataTransfer();
@@ -315,7 +321,7 @@ if (!process.versions.electron) {
       assert.ok(await evaluate('$("#folder-menu").matches(":popover-open")'));
       await capture('folder-menu.png');
       await evaluate('$("#rename-folder").click(); $("#item-name").value="节日"; $("#rename-item-form").requestSubmit(); void 0;');
-      assert.ok(await evaluate('Object.values(pickerImports).every(item => item.folder === "节日")'));
+      assert.ok(await evaluate('Object.values(editing.assets).slice(-2).every(item => item.folder === "节日")'));
       assert.equal(await evaluate('editing.assets[draft.features.hover.asset].folder'), '节日');
       await evaluate('$("[data-folder]").dispatchEvent(new MouseEvent("contextmenu", {bubbles:true})); $("#delete-folder").click(); void 0;');
       assert.ok(await evaluate('$("#delete-folder-dialog").open && $("#delete-folder-note").textContent.includes("3 个 GIF")'));
@@ -326,7 +332,9 @@ if (!process.versions.electron) {
       assert.ok(await evaluate('!editing.assets["' + batch[0] + '"] && pickerAsset === draft.features.hover.asset'));
 
       await evaluate('$("#cancel-gif-picker").click(); void 0;');
-      await until(() => batch.every(id => !fs.existsSync(path.join(app.getPath('userData'), 'gifs', id))), 'cancel all pending files');
+      api.readSettings();
+      assert.ok(batch.every(id => api.getSettings().customAssets[id] && fs.existsSync(path.join(app.getPath('userData'), 'gifs', id))));
+      assert.equal(await evaluate('isDirty()'), false);
       assert.equal(await evaluate('draft.customAssets[draft.features.hover.asset].folder'), '日常');
       console.log('PASS: batch import, drag, folder rename, delete and cancel');
       assert.equal(await evaluatePet('petConfig.customAssets[petConfig.features.hover.asset].durationMs'), 1440);
@@ -335,7 +343,7 @@ if (!process.versions.electron) {
       dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
       await evaluate('document.querySelector("[data-edit=hover]").click(); document.querySelector("#import-gif").click(); void 0;');
       await until(() => evaluate('!importingGif'), 'file picker cancel');
-      assert.equal(await evaluate('Object.keys(pickerImports).length'), 0);
+      assert.equal(await evaluate('pickerAsset === draft.features.hover.asset'), true);
       await evaluate('document.querySelector("#cancel-gif-picker").click(); void 0;');
       const longName = 'a'.repeat(145) + '.gif';
       const longFixture = path.join(app.getPath('userData'), longName); fs.copyFileSync(fixture, longFixture);
@@ -358,7 +366,7 @@ if (!process.versions.electron) {
       assert.equal(await evaluate('document.querySelector("#gif-import-error").hidden'), false);
       assert.deepEqual(fs.readdirSync(path.join(app.getPath('userData'), 'gifs')).sort(), beforeBatch);
       await evaluate('document.querySelector("#cancel-gif-picker").click(); void 0;');
-      console.log('PASS: local GIF copy, cancellation cleanup, escaped filename, preview, persistence, desktop playback, and invalid file rejection');
+      console.log('PASS: local GIF copy, retention after closing, escaped filename, preview, persistence, desktop playback, and invalid file rejection');
 
       for (const group of ['mouse','keyboard','software','schedule']) {
         await evaluate(`$('[data-group=${group}]').click(); $("#toast").hidden = true; void 0;`);

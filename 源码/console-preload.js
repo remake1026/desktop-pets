@@ -11,11 +11,10 @@ contextBridge.exposeInMainWorld('petConsole', {
   onUpdate: callback => subscribe('updates:available', callback),
   onDownloadProgress: callback => subscribe('updates:progress', callback),
   onDownloadFinished: callback => subscribe('updates:finished', callback),
-  async importGif(remaining) {
-    try { return await ipcRenderer.invoke('gif:import', remaining); }
+  async importGif(remaining, folder) {
+    try { return await ipcRenderer.invoke('gif:import', remaining, folder); }
     catch (error) { throw new Error(error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')); }
   },
-  discardGifs: ids => ipcRenderer.invoke('gif:discard', ids),
   load: () => ipcRenderer.invoke('settings:get'),
   save: value => ipcRenderer.invoke('settings:save', value),
   reset: () => ipcRenderer.invoke('settings:reset'),

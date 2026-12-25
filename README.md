@@ -6,14 +6,14 @@
 
 一个基于 Electron 的桌面萌宠。小狗会悬浮在桌面上，根据鼠标、键盘、时间和软件状态播放不同动画，也可以拖动、缩放和设置开机自启动。检测到音乐播放时，会将两段音乐动画各循环播放。希望小狗可以一直陪在你身边～
 
-## 下载线条小狗 v2.2.0
+## 下载线条小狗
 
 | 系统 | 安装包 |
 | --- | --- |
-| Windows 10 / 11（64 位） | [下载安装程序（EXE，98 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.0/Line-Puppy-Studio-2.2.0-Windows-x64-Setup.exe) |
-| macOS 12 及以上（Apple 芯片 / Intel） | [下载通用安装包（PKG，207 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.0/Line-Puppy-Studio-2.2.0-macOS-universal.pkg) |
+| Windows 10 / 11（64 位） | [下载 v2.2.1 安装程序（EXE，98 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.1/Line-Puppy-Studio-2.2.1-Windows-x64-Setup.exe) |
+| macOS 12 及以上（Apple 芯片 / Intel） | [下载 v2.2.0 通用安装包（PKG，207 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.0/Line-Puppy-Studio-2.2.0-macOS-universal.pkg) |
 
-[查看发布说明和 SHA-256 校验文件](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)
+发布说明和 SHA-256 校验文件见 [Windows v2.2.1](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.1) 和 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。
 
 ## 互动展示
 
@@ -108,8 +108,8 @@ macOS 安装版：
 
 | 构建平台 | 命令 | 产物 |
 | --- | --- | --- |
-| Windows x64 | `npm run dist:win` | `dist/Line-Puppy-Studio-2.2.0-Windows-x64-Setup.exe` |
-| macOS | `npm run dist:mac` | `dist/Line-Puppy-Studio-2.2.0-macOS-universal.pkg` |
+| Windows x64 | `npm run dist:win` | `dist/Line-Puppy-Studio-2.2.1-Windows-x64-Setup.exe` |
+| macOS | `npm run dist:mac` | `dist/Line-Puppy-Studio-2.2.1-macOS-universal.pkg` |
 
 [Demo 使用指南](DEMO.md) · [客户端构建说明](CLIENT.md) · [界面发布说明](界面发布/使用说明.md)
 
