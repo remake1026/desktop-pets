@@ -50,7 +50,7 @@ contextBridge.exposeInMainWorld("linePuppyWindow", {
     return () => ipcRenderer.removeListener("pet:music-state", listener);
   },
   setKeycapAnchor(anchor) {
-    if (process.platform === "darwin") ipcRenderer.send("pet:keycap-anchor", anchor);
+    if (process.platform === "darwin" || process.platform === "win32") ipcRenderer.send("pet:keycap-anchor", anchor);
   },
   typingReady() { ipcRenderer.send("pet:typing-ready"); },
   onKeyboardEffect(callback) {

@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 // A message-only window receives input even while other apps are focused.
-// No hooks, input suppression, or visible helper window. Only named actions are emitted.
+// Only named actions are emitted. Key legends stay in the native overlay.
 internal sealed class ScrollListener : NativeWindow, IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -27,16 +27,19 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
     private readonly Timer timer;
     private bool wheelPending;
     private readonly KeyboardShortcuts shortcuts;
+    private readonly TypingKeycaps keycaps;
+    private string pendingLayout;
     private int parentCheckTicks;
 
     private ScrollListener(int parentId)
     {
         parent = Process.GetProcessById(parentId);
         CreateHandle(new CreateParams { Caption = "LineDogScrollListener", Parent = new IntPtr(-3) });
+        keycaps = new TypingKeycaps();
         shortcuts = new KeyboardShortcuts(action => {
             try { Console.WriteLine(action); }
             catch (System.IO.IOException) { Application.ExitThread(); }
-        });
+        }, keycaps.Press);
         var devices = new[] {
             new RawInputDevice { UsagePage = 1, Usage = 2, Flags = 0x100, Target = Handle },
             new RawInputDevice { UsagePage = 1, Usage = 6, Flags = 0x100, Target = Handle }
@@ -47,6 +50,9 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
         timer = new Timer { Interval = 30 };
         timer.Tick += delegate
         {
+            string layout = System.Threading.Interlocked.Exchange(ref pendingLayout, null);
+            if (layout != null) keycaps.Position(layout);
+            keycaps.Tick();
             if (++parentCheckTicks >= 33)
             {
                 parentCheckTicks = 0;
@@ -60,7 +66,20 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
             }
         };
         timer.Start();
+        var reader = new System.Threading.Thread(ReadLayout) { IsBackground = true };
+        reader.Start();
         Console.WriteLine("ready");
+    }
+
+    private void ReadLayout()
+    {
+        try
+        {
+            string line;
+            while ((line = Console.ReadLine()) != null) System.Threading.Interlocked.Exchange(ref pendingLayout, line);
+        }
+        catch (System.IO.IOException) { }
+        System.Threading.Interlocked.Exchange(ref pendingLayout, "hide");
     }
 
     protected override void WndProc(ref Message message)
@@ -90,6 +109,7 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
     public void Dispose()
     {
         timer.Dispose();
+        keycaps.Dispose();
         DestroyHandle();
         Marshal.FreeHGlobal(buffer);
         parent.Dispose();
@@ -100,6 +120,7 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
     {
         try
         {
+            TypingKeycaps.EnableDpiAwareness();
             using (var listener = new ScrollListener(int.Parse(args[0]))) Application.Run();
             return 0;
         }
@@ -114,6 +135,7 @@ internal sealed class ScrollListener : NativeWindow, IDisposable
 internal sealed class KeyboardShortcuts
 {
     private readonly Action<string> emit;
+    private readonly Action<ushort> press;
     private bool leftControl, rightControl, letterS, letterZ, enter, numpadEnter, deleteKey, numpadDelete, backspace;
     private bool sending, saving, deleting, undoing;
     private readonly System.Collections.Generic.HashSet<ushort> textKeys = new System.Collections.Generic.HashSet<ushort>();
@@ -126,7 +148,11 @@ internal sealed class KeyboardShortcuts
             || (key >= 0xDB && key <= 0xDF) || key == 0xE2;
     }
 
-    internal KeyboardShortcuts(Action<string> emitAction) { emit = emitAction; }
+    internal KeyboardShortcuts(Action<string> emitAction, Action<ushort> showKey)
+    {
+        emit = emitAction;
+        press = showKey;
+    }
 
     internal void Handle(ushort key, ushort flags)
     {
@@ -136,7 +162,11 @@ internal sealed class KeyboardShortcuts
         bool shortcut = leftControl || rightControl || leftAlt || rightAlt || leftWindows || rightWindows;
         if (IsTextKey(key))
         {
-            if (down && !shortcut && textKeys.Add(key)) emit("typing-down");
+            if (down && !shortcut && textKeys.Add(key))
+            {
+                emit("typing-down");
+                press(key);
+            }
             if (!down && textKeys.Remove(key) && textKeys.Count == 0) emit("typing-up");
         }
         switch (key)

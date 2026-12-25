@@ -82,10 +82,10 @@ function hoverPreview(target, canvas) {
   };
   target.onpointerleave = () => { if (playing?.canvas === canvas) stopPreview(); };
 }
-// Match the Mac keycap effect with sample letters only. Stagger the flights
+// Preview the keycap effect with sample letters only. Stagger the flights
 // across the full cycle so even a short hover shows the spread.
 function addTypingPreview(stage, asset) {
-  if (runtime.platform !== 'darwin') return;
+  if (!['darwin', 'win32'].includes(runtime.platform)) return;
   const layer = document.createElement('span');
   layer.className = 'typing-keys';
   layer.setAttribute('aria-hidden', 'true');

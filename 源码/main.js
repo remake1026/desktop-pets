@@ -415,7 +415,7 @@ function registerMacSaveShortcut() {
 function startNativeListener(helperPath, label, onLine, onExit, onError, onStart) {
   const child = spawn(helperPath, [String(process.pid)], {
     windowsHide: true,
-    stdio: [onLine === handleInputAction && isMac ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: [onLine === handleInputAction ? "pipe" : "ignore", "pipe", "pipe"],
   });
   onStart?.(child);
   const lines = createInterface({ input: child.stdout });
@@ -466,13 +466,20 @@ function startGlobalScrollListener() {
   }, undefined, (listener) => {
     child = listener;
     scrollListener = listener;
+    connectKeycapPanel(listener);
   });
 }
 
 // One-way layout updates for the native keycap panel. Keystroke labels never cross IPC.
 let keycapAnchor = null;
+function connectKeycapPanel(listener) {
+  listener.stdin.on("error", error => {
+    if (error.code !== "EPIPE") console.error("Unable to update keycap position:", error.message);
+  });
+  syncKeycapPanel();
+}
 function syncKeycapPanel() {
-  const input = macInputListener?.stdin;
+  const input = (isWindows ? scrollListener : macInputListener)?.stdin;
   if (!input?.writable || !petWindow || petWindow.isDestroyed()) return;
   if (!keycapAnchor || !petWindow.isVisible() || !settings.features.typing.enabled) {
     input.write("hide\n");
@@ -480,10 +487,19 @@ function syncKeycapPanel() {
   }
   const { x, y } = petWindow.getContentBounds();
   const { opacity, alwaysOnTop } = settings.general;
-  input.write([x + keycapAnchor.x, y + keycapAnchor.y, keycapAnchor.scale, opacity, Number(alwaysOnTop)].join(" ") + "\n");
+  const point = { x: x + keycapAnchor.x, y: y + keycapAnchor.y };
+  let scale = keycapAnchor.scale;
+  if (isWindows) {
+    // The native overlay uses physical pixels, including on mixed-DPI desktops.
+    point.x = Math.round(point.x);
+    point.y = Math.round(point.y);
+    scale *= screen.getDisplayNearestPoint(point).scaleFactor;
+    Object.assign(point, screen.dipToScreenPoint(point));
+  }
+  input.write([point.x, point.y, scale, opacity, Number(alwaysOnTop)].join(" ") + "\n");
 }
 ipcMain.on("pet:keycap-anchor", (event, anchor) => {
-  if (!isMac || event.sender !== petWindow?.webContents) return;
+  if ((!isMac && !isWindows) || event.sender !== petWindow?.webContents) return;
   if (anchor && ![anchor.x, anchor.y, anchor.scale].every(Number.isFinite)) return;
   keycapAnchor = anchor;
   syncKeycapPanel();
@@ -505,10 +521,7 @@ function startMacInputListener() {
   }, undefined, (listener) => {
     child = listener;
     macInputListener = listener;
-    listener.stdin.on("error", error => {
-      if (error.code !== "EPIPE") console.error("Unable to update keycap position:", error.message);
-    });
-    syncKeycapPanel();
+    connectKeycapPanel(listener);
   });
   return true;
 }
@@ -549,7 +562,7 @@ function createPetWindow() {
   pendingTyping = null;
   // Give the native helper a provisional position before the first layout IPC.
   // The renderer replaces it with the measured position, or null to hide.
-  keycapAnchor = isMac && !hasTaskCompleteFlag && settings.features.typing.enabled
+  keycapAnchor = (isMac || isWindows) && !hasTaskCompleteFlag && settings.features.typing.enabled
     ? { x: windowOptions.width / 2, y: windowOptions.height / 3, scale: settings.general.scale }
     : null;
   petWindow = new BrowserWindow(windowOptions);
@@ -559,8 +572,10 @@ function createPetWindow() {
   petWindow.setBackgroundColor("#00000000");
   applyWindowSettings();
 
-  if (isMac) {
+  if (isMac || isWindows) {
     for (const event of ["show", "hide", "move", "resize"]) petWindow.on(event, syncKeycapPanel);
+  }
+  if (isMac) {
     petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     petWindow.setWindowButtonVisibility(false);
     petWindow.setIgnoreMouseEvents(true, { forward: true });

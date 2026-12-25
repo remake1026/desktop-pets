@@ -96,7 +96,8 @@ if (!process.versions.electron) {
       await evaluate('$("[data-edit=music]").click(); void 0;');
       await until(() => evaluate('document.querySelectorAll("#music-previews img").length === 2 && [...document.querySelectorAll("#music-previews img")].every(i=>i.naturalWidth>0)'), 'both music GIFs in editor');
       await capture('music-pair.png');
-      const fixture = path.join(app.getPath('userData'), '小狗 <3 & 朋友.gif');
+      const fixtureName = process.platform === 'win32' ? '小狗 ♥ & 朋友.gif' : '小狗 <3 & 朋友.gif';
+      const fixture = path.join(app.getPath('userData'), fixtureName);
       fs.copyFileSync(path.resolve(__dirname, '../assets/heart.gif'), fixture);
       dialog.showOpenDialog = async (_window, options) => {
         assert.ok(options.properties.includes('multiSelections'));
@@ -160,7 +161,7 @@ if (!process.versions.electron) {
         return canvas.dataset.ready && !pixels.getImageData(0,0,240,68).data.some(Boolean)
           && pixels.getImageData(0,69,240,102).data.some(Boolean);
       })()`), 'typing poster removes head marks only');
-      if (process.platform === 'darwin') {
+      if (['darwin', 'win32'].includes(process.platform)) {
         const flights = () => evaluate(`document.querySelectorAll('.typing-keys').length === 1 &&
           $('.typing-keys').getAnimations({subtree:true}).length`);
         assert.equal(await flights(), 0);
@@ -187,7 +188,7 @@ if (!process.versions.electron) {
       for (const scale of [0.6, 2, 1]) {
         await evaluatePet('applyScale(' + scale + ')');
         await wait(140);
-        if (process.platform === 'darwin') {
+        if (['darwin', 'win32'].includes(process.platform)) {
           const anchor = api.getKeycapAnchor();
           const bounds = await evaluatePet('getPetBoundsInWindow()');
           assert.equal(anchor.scale, scale);
@@ -278,7 +279,7 @@ if (!process.versions.electron) {
       await until(() => evaluate('!importingGif'), 'local import again');
       await until(() => evaluate('document.querySelector("#picker-preview-image").naturalWidth > 0'), 'imported GIF preview');
       assert.equal(await evaluate('$("#picker-preview-name").textContent'), '鼠标悬停');
-      assert.ok(await evaluate('$("#picker-preview-file").textContent.startsWith("小狗 <3 & 朋友.gif")'));
+      assert.ok(await evaluate(`$("#picker-preview-file").textContent.startsWith(${JSON.stringify(fixtureName)})`));
       await capture('gif-picker-local.png');
       const importedId = await evaluate('pickerAsset');
       await evaluate('$(".gif-option").dispatchEvent(new MouseEvent("contextmenu", {bubbles:true})); void 0;');
