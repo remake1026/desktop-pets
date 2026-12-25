@@ -71,6 +71,24 @@
     if (Object.hasOwn(initialWindows, id)) config.removedSchedules.push(id);
     delete config.features[id];
   }
+  function resetGroup(config, group) {
+    if (!groups.some(item => item.id === group)) throw new Error('设置分类无效。');
+    const initial = defaults();
+    if (group === 'general') {
+      config.general = initial.general;
+    } else {
+      if (group === 'schedule') {
+        for (const id of Object.keys(config.features)) {
+          if (id.startsWith('timer-')) delete config.features[id];
+        }
+        config.removedSchedules = [];
+      }
+      for (const feature of features.filter(item => item.group === group)) {
+        config.features[feature.id] = initial.features[feature.id];
+      }
+    }
+    return config;
+  }
   function folderName(value, folders) {
     const name = typeof value === 'string' ? value.trim() : '';
     if (!name || name.length > 32 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || name === '.' || name === '..')
@@ -194,5 +212,5 @@
       return feature.days.includes(day) && (start < end ? now >= start && now < end : now >= start || now < end);
     });
   }
-  return { groups, features, assets, durations, defaults, validate, folderName, active, minute, clock, isTime, listFeatures, removeSchedule, conflict, suggestWindow, weekdays, dayLabel };
+  return { groups, features, assets, durations, defaults, validate, folderName, active, minute, clock, isTime, listFeatures, removeSchedule, resetGroup, conflict, suggestWindow, weekdays, dayLabel };
 });

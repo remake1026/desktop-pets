@@ -29,7 +29,7 @@
           <div id="general-settings" hidden></div>
         </section>
         <footer class="catalog-footer">
-          <button id="restore" class="text-button">恢复全部默认设置</button>
+          <button id="restore" class="text-button">恢复当前栏目默认设置</button>
           <div class="save-group"><span id="save-state" role="status">正在读取设置…</span><button id="save" class="primary" disabled>保存修改</button></div>
         </footer>
       </main>
@@ -140,7 +140,7 @@
     <p id="delete-note">保存修改后，这张卡片的所有时段都将停止播放。GIF 素材会保留。</p>
     <div class="dialog-actions"><button id="keep-timer" class="secondary" autofocus>取消</button><button id="confirm-delete" class="primary">确认删除</button></div>
   </dialog>
-  <dialog id="reset-dialog"><h2>恢复所有默认设置？</h2><p>当前自定义的动画、开关和时间将被替换。恢复后会立即保存。</p><div class="dialog-actions"><button id="cancel-reset" class="secondary">保留设置</button><button id="confirm-reset" class="primary">恢复默认</button></div></dialog>
+  <dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-description"><h2 id="reset-title"></h2><p id="reset-description"></p><div class="dialog-actions"><button id="cancel-reset" class="secondary">保留设置</button><button id="confirm-reset" class="primary">恢复默认</button></div></dialog>
   <script src="settings.js"></script><script src="console.js"></script>
 </body>
 </html>

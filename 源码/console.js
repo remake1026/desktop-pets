@@ -136,7 +136,7 @@ document.addEventListener('visibilitychange', stopPreview);
 
 const isDirty = () => JSON.stringify(draft) !== baseline;
 function toast(message) { clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').hidden = false; toastTimer = setTimeout(() => $('#toast').hidden = true, 4500); }
-function refreshState() { $('#save-state').textContent = saving ? '正在保存…' : isDirty() ? '有未保存的修改' : '已保存到本机'; $('#save').disabled = saving || !isDirty(); }
+function refreshState() { $('#save-state').textContent = saving ? '正在保存…' : isDirty() ? '有未保存的修改' : '已保存到本机'; $('#save').disabled = saving || !isDirty(); $('#restore').disabled = saving; }
 function change(mutator) { mutator(); refreshState(); }
 function switchMarkup(id, checked, label) { return `<label class="switch"><input type="checkbox" id="${id}" ${checked ? 'checked' : ''} aria-label="${label}"><span></span></label>`; }
 function renderNavigation() {
@@ -1033,9 +1033,30 @@ $('#save').addEventListener('click', async () => {
   } catch (error) { toast(error.message); }
   finally { saving = false; refreshState(); }
 });
-$('#restore').addEventListener('click', () => $('#reset-dialog').showModal());
+$('#restore').addEventListener('click', () => {
+  const name = groups.find(group => group.id === currentGroup).name;
+  $('#reset-title').textContent = `恢复${name}默认设置？`;
+  $('#reset-description').textContent = currentGroup === 'schedule'
+    ? '定时互动将恢复默认，新增的定时会被移除。其他栏目的设置不受影响。恢复后会立即保存。'
+    : `${name}将恢复默认，其他栏目的设置不受影响。恢复后会立即保存。`;
+  $('#reset-dialog').showModal();
+});
 $('#cancel-reset').addEventListener('click', () => $('#reset-dialog').close());
-$('#confirm-reset').addEventListener('click', async () => { try { draft = await petConsole.reset(); baseline = JSON.stringify(draft); render(); $('#reset-dialog').close(); toast('已恢复默认设置'); } catch (error) { toast(error.message); } });
+$('#confirm-reset').addEventListener('click', async () => {
+  if (saving) return;
+  const group = currentGroup;
+  try {
+    saving = true; $('#confirm-reset').disabled = true; refreshState();
+    const next = PetSettings.resetGroup(JSON.parse(baseline), group);
+    const saved = await petConsole.save(next);
+    PetSettings.resetGroup(draft, group);
+    draft = validate(draft);
+    baseline = JSON.stringify(saved);
+    render(); $('#reset-dialog').close();
+    toast(`已恢复${groups.find(item => item.id === group).name}默认设置`);
+  } catch (error) { toast(error.message); }
+  finally { saving = false; $('#confirm-reset').disabled = false; refreshState(); }
+});
 $('#toggle-pet').addEventListener('click', async () => { try { runtime.petVisible = await petConsole.togglePet(); renderPetVisibility(); } catch (error) { toast(error.message); } });
 function renderPetVisibility() { $('#toggle-pet').textContent = runtime.petVisible ? '暂时隐藏小狗' : '显示桌面小狗'; $('.presence').innerHTML = `<i></i> ${runtime.petVisible ? '桌面陪伴中' : '小狗暂时隐藏'}`; $('.presence').classList.toggle('paused', !runtime.petVisible); }
 

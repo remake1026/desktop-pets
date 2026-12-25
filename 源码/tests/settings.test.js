@@ -2,6 +2,24 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const S = require('../settings');
 const local = (day, hour, minute) => new Date(2026, 11, 20 + day, hour, minute);
+test('reset restores only the selected group, including deleted and custom timers', () => {
+  const config = S.defaults();
+  config.features.click.enabled = false;
+  config.general.scale = 1.5;
+  S.removeSchedule(config, 'mealtime');
+  config.features['timer-12345678-1234-1234-1234-123456789abc'] = { name: '自定义', enabled: true, asset: 'sleep.gif', windows: [{ start: '03:00', end: '04:00' }], days: [1] };
+  S.resetGroup(config, 'schedule');
+  assert.deepEqual(config.features.mealtime, S.defaults().features.mealtime);
+  assert.deepEqual(config.removedSchedules, []);
+  assert.equal(Object.keys(config.features).some(id => id.startsWith('timer-')), false);
+  assert.equal(config.features.click.enabled, false);
+  assert.equal(config.general.scale, 1.5);
+  assert.deepEqual(S.validate(config).features.mealtime, S.defaults().features.mealtime);
+  S.resetGroup(config, 'general');
+  assert.equal(config.general.scale, 1);
+  assert.equal(config.features.click.enabled, false);
+  assert.throws(() => S.resetGroup(config, 'unknown'));
+});
 test('defaults round trip and animation path whitelist', () => {
   const config = S.defaults();
   assert.deepEqual(S.validate(config), config);
