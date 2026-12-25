@@ -55,23 +55,23 @@
 
 当前安装包尚未配置发行签名，Mac 版尚未公证。系统可能提示无法验证开发者或阻止运行。
 
-### 从源码运行
+## 从源码运行
 
-当前仓库源码对应原版桌宠。控制台 v2.2.0 请使用上方的安装包。
-
-先安装 Node.js，然后在项目目录执行：
+在项目根目录执行以下命令。请先安装 Node.js 22 或更新版本和 npm。
 
 ```bash
 cd 源码
-npm install
-npm start
+npm ci
 ```
 
-也可以在 Windows 双击 `启动桌宠.cmd`，或在 macOS 双击 `启动桌宠.command`。
+- macOS 安装 Xcode 命令行工具后，运行 `npm run build:mac-input-listener`。
+- Windows 使用 .NET Framework 编译辅助程序，运行 `npm run build:scroll-listener`。
+
+编译完成后运行 `npm start`。需要隔离测试配置时运行 `npm run demo`。首次运行前请按系统编译辅助程序，修改对应的原生源码后重新编译。
 
 ## 触发任务完成动画
 
-Windows 安装版：
+Windows 安装版示例，请将路径替换为自己的安装目录。
 
 ```powershell
 & "D:\Line Puppy Studio\Line Puppy Studio.exe" --task-complete
@@ -104,27 +104,14 @@ macOS 安装版：
 
 ## 开发说明
 
-### 构建 Windows 安装包
+在 `源码` 目录运行 `npm test`。在 macOS 上还可运行 `npm run test:desktop` 和 `npm run test:keycaps`。
 
-在 Windows 的 `源码` 目录执行：
+| 构建平台 | 命令 | 产物 |
+| --- | --- | --- |
+| Windows x64 | `npm run dist:win` | `dist/Line-Puppy-Studio-2.2.0-Windows-x64-Setup.exe` |
+| macOS | `npm run dist:mac` | `dist/Line-Puppy-Studio-2.2.0-macOS-universal.pkg` |
 
-```powershell
-npm ci
-npm run dist:win
-```
-
-仓库源码构建的原版安装包输出到 `dist/standard/`，包含 x86 和 x64 版本。
-
-### 构建 macOS 安装包
-
-在 Apple Silicon Mac 的 `源码` 目录执行：
-
-```bash
-npm ci
-npm run dist:mac
-```
-
-产物输出到 `dist/standard/`。发布新版 Mac 包后，还需要更新 `Casks/line-dog.rb` 中的版本和 SHA-256。
+[Demo 使用指南](DEMO.md) · [客户端构建说明](CLIENT.md) · [界面发布说明](界面发布/使用说明.md)
 
 ## 关于素材与版权
 

@@ -1,8 +1,8 @@
 {
-  "name": "line-puppy-desktop-pet",
-  "version": "2.1.1",
+  "name": "line-puppy-studio",
+  "version": "2.2.0",
   "private": true,
-  "description": "line puppy desktop pet using native GIF playback.",
+  "description": "线条小狗桌宠与本地可视化控制台",
   "author": "remake1026",
   "main": "main.js",
   "scripts": {
@@ -12,14 +12,19 @@
     "predist:mac": "npm run build:mac-input-listener",
     "start": "electron .",
     "task-complete": "electron . --task-complete",
-    "dist:win": "electron-builder --win nsis --x64 --ia32 --publish never",
-    "dist:mac": "CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac dmg zip --universal --publish never"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "bash installer-resources/build-mac.sh",
+    "dist:win:cross": "electron-builder --win nsis --x64 --config.win.signExecutable=false --publish never",
+    "test": "node --test tests/settings.test.js tests/scroll.test.js tests/updates.test.js tests/ui-channel.test.js tests/startup.test.js",
+    "test:keycaps": "bash tests/keycaps.sh",
+    "test:desktop": "node tests/console-electron.js",
+    "demo": "electron . --demo"
   },
   "build": {
-    "appId": "io.github.remake1026.desktop-pets",
-    "productName": "line puppy",
+    "appId": "local.line-puppy.studio",
+    "productName": "Line Puppy Studio",
     "directories": {
-      "output": "../dist/standard",
+      "output": "../dist",
       "buildResources": "installer-resources"
     },
     "asar": true,
@@ -29,19 +34,27 @@
       "assets/**/*",
       "index.html",
       "main.js",
+      "updates.js",
+      "ui-channel.js",
+      "ui-channel.json",
       "pet.js",
       "preload.js",
       "styles.css",
-      "package.json"
+      "package.json",
+      "settings.js",
+      "console.html",
+      "console.css",
+      "console.js",
+      "console-preload.js",
+      "gif.js"
     ],
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        "dir"
       ],
       "icon": "installer-resources/icon.png",
       "category": "public.app-category.entertainment",
-      "artifactName": "line puppy-${version}-Mac-${arch}.${ext}",
+      "artifactName": "Line-Puppy-Studio-${version}-macOS-${arch}.${ext}",
       "identity": null,
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
@@ -49,14 +62,22 @@
         "LSUIElement": true,
         "NSHighResolutionCapable": true,
         "LSMinimumSystemVersion": "12.0"
-      }
+      },
+      "extraResources": [
+        {
+          "from": "native/MacInputListener",
+          "to": "native/MacInputListener"
+        },
+        {
+          "from": "native/MacMusicListener",
+          "to": "native/MacMusicListener"
+        }
+      ],
+      "x64ArchFiles": "Contents/Resources/native/Mac*Listener"
     },
-    "extraResources": [
-      { "from": "native/MacInputListener", "to": "native/MacInputListener" }
-    ],
     "dmg": {
       "title": "line puppy ${version}",
-      "artifactName": "line puppy-${version}-Mac-${arch}.${ext}",
+      "artifactName": "Line-Puppy-Studio-${version}-macOS-${arch}.${ext}",
       "icon": "installer-resources/icon.png",
       "iconSize": 80,
       "contents": [
@@ -75,32 +96,37 @@
     },
     "win": {
       "extraResources": [
-        { "from": "native/ScrollListener.exe", "to": "native/ScrollListener.exe" },
-        { "from": "native/MusicListener.exe", "to": "native/MusicListener.exe" }
+        {
+          "from": "native/ScrollListener.exe",
+          "to": "native/ScrollListener.exe"
+        },
+        {
+          "from": "native/MusicListener.exe",
+          "to": "native/MusicListener.exe"
+        }
       ],
       "target": "nsis",
-      "icon": "installer-resources/icon.ico",
-      "executableName": "line puppy",
-      "artifactName": "line puppy-${version}-win10-11-set up.${ext}",
+      "icon": "assets/tray-icon.ico",
+      "executableName": "Line Puppy Studio",
+      "artifactName": "Line-Puppy-Studio-${version}-Windows-${arch}-Setup.${ext}",
       "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
-      "include": "installer-resources/standard.nsh",
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "allowElevation": true,
-      "selectPerMachineByDefault": false,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "shortcutName": "线条小狗控制台",
+      "uninstallDisplayName": "Line Puppy Studio",
+      "runAfterFinish": false,
+      "deleteAppDataOnUninstall": false,
       "installerLanguages": [
         "zh_CN"
       ],
       "language": "2052",
-      "createDesktopShortcut": false,
-      "createStartMenuShortcut": true,
-      "shortcutName": "line puppy",
-      "uninstallDisplayName": "line puppy",
-      "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "include": "installer-resources/studio.nsh"
     }
   },
   "devDependencies": {

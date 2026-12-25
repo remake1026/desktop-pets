@@ -116,6 +116,15 @@ internal sealed class KeyboardShortcuts
     private readonly Action<string> emit;
     private bool leftControl, rightControl, letterS, letterZ, enter, numpadEnter, deleteKey, numpadDelete, backspace;
     private bool sending, saving, deleting, undoing;
+    private readonly System.Collections.Generic.HashSet<ushort> textKeys = new System.Collections.Generic.HashSet<ushort>();
+    private bool leftAlt, rightAlt, leftWindows, rightWindows;
+
+    private static bool IsTextKey(ushort key)
+    {
+        return key == 0x20 || (key >= 0x30 && key <= 0x39) || (key >= 0x41 && key <= 0x5A)
+            || (key >= 0x60 && key <= 0x6F) || (key >= 0xBA && key <= 0xC0)
+            || (key >= 0xDB && key <= 0xDF) || key == 0xE2;
+    }
 
     internal KeyboardShortcuts(Action<string> emitAction) { emit = emitAction; }
 
@@ -123,8 +132,20 @@ internal sealed class KeyboardShortcuts
     {
         bool down = (flags & 1) == 0; // RI_KEY_BREAK
         bool extended = (flags & 2) != 0; // RI_KEY_E0
+        // Only the generic animation transition leaves the helper.
+        bool shortcut = leftControl || rightControl || leftAlt || rightAlt || leftWindows || rightWindows;
+        if (IsTextKey(key))
+        {
+            if (down && !shortcut && textKeys.Add(key)) emit("typing-down");
+            if (!down && textKeys.Remove(key) && textKeys.Count == 0) emit("typing-up");
+        }
         switch (key)
         {
+            case 0x12: if (extended) rightAlt = down; else leftAlt = down; return;
+            case 0xA4: leftAlt = down; return;
+            case 0xA5: rightAlt = down; return;
+            case 0x5B: leftWindows = down; return;
+            case 0x5C: rightWindows = down; return;
             case 0x11: if (extended) rightControl = down; else leftControl = down; break;
             case 0xA2: leftControl = down; break;
             case 0xA3: rightControl = down; break;

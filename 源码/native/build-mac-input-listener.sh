@@ -2,17 +2,20 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-source_file="$script_dir/MacInputListener.swift"
-output_file="$script_dir/MacInputListener"
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "$temp_dir"' EXIT
 
-# Build one helper for Intel and Apple Silicon, then merge them into a
-# Universal binary that electron-builder includes inside the app bundle.
-xcrun swiftc -O -target arm64-apple-macos12.0 -framework AppKit "$source_file" \
-  -o "$temp_dir/MacInputListener-arm64"
-xcrun swiftc -O -target x86_64-apple-macos12.0 -framework AppKit "$source_file" \
-  -o "$temp_dir/MacInputListener-x64"
-lipo -create "$temp_dir/MacInputListener-arm64" "$temp_dir/MacInputListener-x64" \
-  -output "$output_file"
-chmod +x "$output_file"
+# Both helpers ship as universal binaries.
+for helper in MacInputListener MacMusicListener; do
+  sources=("$script_dir/$helper.swift")
+  if [[ "$helper" == MacInputListener ]]; then
+    sources+=("$script_dir/TypingKeycaps.swift")
+  fi
+  for arch in arm64 x86_64; do
+    xcrun swiftc -O -target "${arch}-apple-macos12.0" -framework AppKit \
+      "${sources[@]}" -o "$temp_dir/$helper-$arch"
+  done
+  lipo -create "$temp_dir/$helper-arm64" "$temp_dir/$helper-x86_64" -output "$temp_dir/$helper"
+  chmod +x "$temp_dir/$helper"
+  mv "$temp_dir/$helper" "$script_dir/$helper"
+done

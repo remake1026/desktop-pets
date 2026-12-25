@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>line puppy</title>
     <link rel="stylesheet" href="styles.css" />
@@ -10,12 +11,13 @@
     <main id="pet-shell" aria-label="line puppy desktop pet">
       <div id="pet-hit-area">
         <img id="pet" draggable="false" alt="line puppy" />
-        <button id="close-tip" type="button" hidden>关闭萌宠</button>
+        <button id="close-tip" type="button" hidden>隐藏小狗</button>
         <div id="controls" aria-label="Zoom">
           <button id="scale-handle" class="scale-button" type="button" title="Drag to scale" aria-label="Drag to scale"></button>
         </div>
       </div>
     </main>
+    <script src="settings.js"></script>
     <script src="pet.js"></script>
   </body>
 </html>

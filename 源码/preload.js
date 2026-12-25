@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("linePuppyWindow", {
+  getSettings() { return ipcRenderer.invoke("settings:get"); },
+  onSettings(callback) {
+    const listener = (_event, config) => callback(config);
+    ipcRenderer.on("settings:changed", listener);
+    return () => ipcRenderer.removeListener("settings:changed", listener);
+  },
+  openConsole() { return ipcRenderer.invoke("console:open"); },
+  persistScale(scale) { return ipcRenderer.invoke("pet:scale", scale); },
   moveTo(point) {
     return ipcRenderer.invoke("pet-window:move-to", point);
   },
@@ -41,6 +49,10 @@ contextBridge.exposeInMainWorld("linePuppyWindow", {
     ipcRenderer.on("pet:music-state", listener);
     return () => ipcRenderer.removeListener("pet:music-state", listener);
   },
+  setKeycapAnchor(anchor) {
+    if (process.platform === "darwin") ipcRenderer.send("pet:keycap-anchor", anchor);
+  },
+  typingReady() { ipcRenderer.send("pet:typing-ready"); },
   onKeyboardEffect(callback) {
     if (typeof callback !== "function") return () => {};
     const listener = (_event, action) => callback(action);

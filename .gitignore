@@ -45,3 +45,31 @@ Desktop.ini
 
 # Windows shortcut files generated locally
 *.lnk
+
+# Generated macOS helpers
+源码/native/MacInputListener
+源码/native/MacMusicListener
+
+# Local demo settings and logs
+.demo-data/
+.impeccable/
+.codex/
+.DS_Store
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+.npmrc
+*.local
+源码/native/*.exe
+源码/installer-resources/icon.ico
+源码/installer-resources/standard.nsh
+源码/installer-resources/options.nsh
+源码/installer-resources/ui.nsh
+源码/builder-fix.config.cjs
+界面发布/结束时间.txt
+*.app/
+*.dmg
+*.pkg
+*.blockmap

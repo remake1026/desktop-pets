@@ -1,0 +1,20 @@
+/* 冬日示例。仅覆盖已有控件，删除某条规则即可保留对应的默认样式。 */
+:root {
+  --page: #f9f7f0;
+  --paper: #fffef9;
+  --ink: #203e36;
+  --muted: #596b61;
+  --line: #d9dfd4;
+  --accent: #a33539;
+  --accent-soft: #f6e4e0;
+  --green: #25654d;
+}
+.sidebar { background: #e1ece3; }
+.nav-button { color: #385a4c; }
+.nav-button:hover { background: #d1e4d6; }
+.nav-button[aria-current=page] { background: #23503e; color: #fffdf6; }
+.toolbar { background: #f2f4ea; }
+.page-heading h1 { color: #224d3d; }
+.feature-card { border-radius: 18px; border-color: #d4dfd4; }
+.feature-card:hover { border-color: #88a695; }
+.primary:hover:not(:disabled) { background: #88282d; }

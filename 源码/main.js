@@ -1,26 +1,298 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, dialog, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage, dialog, globalShortcut, net, session, shell, Notification } = require("electron");
 const fs = require("fs");
 const path = require("path");
+const Settings = require("./settings");
+const Updates = require("./updates");
+const { createChannel } = require("./ui-channel");
+let uiChannel;
+const appVersion = require("./package.json").version;
+const { readGifDuration } = require("./gif");
+const { randomUUID } = require("crypto");
+const { pathToFileURL } = require("url");
+const pendingGifImports = new Set();
+function customGifDirectory() { return path.join(app.getPath("userData"), "gifs"); }
+function customGifBaseUrl() { return pathToFileURL(customGifDirectory() + path.sep).href; }
 const { spawn } = require("child_process");
 const { createInterface } = require("readline");
 
+const isDemo = process.argv.includes("--demo");
+if (isDemo) {
+  app.setName("线条小狗 Demo");
+  const demoData = path.join(__dirname, "..", ".demo-data");
+  fs.mkdirSync(demoData, { recursive: true });
+  app.setPath("userData", demoData);
+}
+
 const isMac = process.platform === "darwin";
 const isWindows = process.platform === "win32";
-const startupEntryName = "line puppy";
+const startupEntryName = "Line Puppy Studio";
 
 if (isWindows) {
-  app.setAppUserModelId("io.github.remake1026.desktop-pets");
+  app.setAppUserModelId("local.line-puppy.studio");
 }
 
 let petWindow = null;
+let consoleWindow = null;
+let settings = Settings.defaults();
+let settingsLoadError = "";
+let quitting = false;
+if (process.env.LINE_PUPPY_USER_DATA) app.setPath("userData", process.env.LINE_PUPPY_USER_DATA);
+
+function readSettings() {
+  const file = path.join(app.getPath("userData"), "settings.json");
+  try { settings = Settings.validate(JSON.parse(fs.readFileSync(file, "utf8"))); }
+  catch (error) {
+    if (error.code !== "ENOENT") settingsLoadError = "本地设置无法读取，暂时使用默认设置。原文件已保留；保存前可在设置目录中备份。";
+  }
+}
+function persistSettings(next) {
+  const validated = Settings.validate(next);
+  for (const id of Object.keys(validated.customAssets)) {
+    if (!fs.existsSync(path.join(customGifDirectory(), id))) throw new Error('自定义 GIF 文件找不到了，请重新选择后再保存。');
+  }
+  const dir = app.getPath("userData");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "settings.json");
+  if (settingsLoadError && fs.existsSync(file)) fs.copyFileSync(file, `${file}.backup-${Date.now()}`);
+  const temporary = `${file}.tmp`;
+  fs.writeFileSync(temporary, JSON.stringify(validated, null, 2), { mode: 0o600 });
+  fs.renameSync(temporary, file);
+  // Only remove managed copies once the new settings have been committed.
+  for (const id of Object.keys(settings.customAssets)) {
+    if (!validated.customAssets[id]) {
+      fs.rm(path.join(customGifDirectory(), id), { force: true }, error => {
+        if (error) console.error("清理已删除的 GIF 副本失败", error);
+      });
+    }
+  }
+  settings = validated;
+  for (const id of Object.keys(settings.customAssets)) pendingGifImports.delete(id);
+  settingsLoadError = "";
+  applyWindowSettings();
+  for (const win of [petWindow, consoleWindow]) if (win && !win.isDestroyed()) win.webContents.send("settings:changed", settings);
+  if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send("pet:music-state", musicState);
+  return settings;
+}
+function applyWindowSettings() {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  petWindow.setAlwaysOnTop(settings.general.alwaysOnTop, "screen-saver");
+  petWindow.setOpacity(settings.general.opacity);
+  syncKeycapPanel();
+}
+function createConsoleWindow() {
+  if (consoleWindow && !consoleWindow.isDestroyed()) {
+    if (consoleWindow.isMinimized()) consoleWindow.restore();
+    consoleWindow.show(); consoleWindow.focus();
+    if (isMac) app.focus({ steal: true });
+    return;
+  }
+  consoleWindow = new BrowserWindow({
+    width: 1200, height: 820, minWidth: 940, minHeight: 640, title: isDemo ? "小狗控制台 · Demo" : "小狗控制台",
+    backgroundColor: "#f8f7f3", show: false, autoHideMenuBar: true,
+    ...(isMac ? { titleBarStyle: "hiddenInset" } : {}),
+    webPreferences: { preload: path.join(__dirname, "console-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  consoleWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  consoleWindow.webContents.on("will-navigate", e => e.preventDefault());
+  consoleWindow.webContents.on("will-prevent-unload", event => {
+    const choice = dialog.showMessageBoxSync(consoleWindow, { type: "question", buttons: ["继续编辑", "放弃修改并关闭"], defaultId: 0, cancelId: 0, message: "还有未保存的修改", detail: "关闭后，未保存的设置会丢失。" });
+    if (choice === 1) event.preventDefault();
+    else quitting = false;
+  });
+  consoleWindow.once("ready-to-show", () => { if (!consoleWindow?.isDestroyed()) consoleWindow.show(); });
+  consoleWindow.on("closed", () => { consoleWindow = null; });
+  consoleWindow.webContents.on("did-finish-load", () => {
+    deliverUI(uiChannel.render());
+  });
+  consoleWindow.loadFile(path.join(__dirname, "console.html"));
+}
+function deliverUI(css) {
+  if (consoleWindow && !consoleWindow.isDestroyed()) consoleWindow.webContents.send("ui:style", css);
+}
+function requireConsole(event) {
+  if (!consoleWindow || event.sender !== consoleWindow.webContents) throw new Error("此操作只能从控制台发起。");
+}
+
+let availableUpdate = null, checking = null, downloading = false, lastNotice = null;
+let downloadPercent = 0, noticePending = false;
+function updateInfo() {
+  if (!availableUpdate) return null;
+  const { version, notes, kind, size, name } = availableUpdate;
+  return { version, notes, kind, size, name, progress: downloading ? downloadPercent : null };
+}
+function sendUpdate(channel, data) {
+  if (consoleWindow && !consoleWindow.isDestroyed()) consoleWindow.webContents.send(channel, data);
+}
+async function checkUpdates(automatic) {
+  if (downloading) return { update: updateInfo() };
+  if (checking) {
+    if (!automatic) checking.manual = true;
+    return checking.promise;
+  }
+  const request = checking = { manual: !automatic };
+  request.promise = (async () => {
+    try {
+      const arch = isMac && app.runningUnderARM64Translation ? "arm64" : process.arch;
+      availableUpdate = await Updates.checkRelease((url, init) => net.fetch(url, init), appVersion, process.platform, arch);
+      const update = updateInfo();
+      if (!update) noticePending = false;
+      if (update && update.name !== lastNotice) {
+        lastNotice = update.name;
+        noticePending = !request.manual;
+        if (noticePending) {
+          sendUpdate("updates:available", update);
+          if (!process.env.LINE_PUPPY_TEST && !consoleWindow?.isFocused() && Notification.isSupported()) {
+            const notice = new Notification({
+              title: update.kind === "original" ? "原版线条小狗有新版本" : "线条小狗有新版本",
+              body: `v${update.version} 已发布，点击查看更新。`
+            });
+            notice.on("click", () => {
+              if (!noticePending || availableUpdate?.name !== update.name) return;
+              createConsoleWindow();
+            });
+            notice.show();
+          }
+        }
+      }
+      return { update };
+    } catch {
+      return { error: "暂时无法检查更新，请检查网络或稍后重试。" };
+    } finally {
+      checking = null;
+    }
+  })();
+  return request.promise;
+}
+ipcMain.handle("updates:check", event => {
+  requireConsole(event);
+  return checkUpdates(false);
+});
+ipcMain.on("updates:dismiss", (event, name) => {
+  if (event.sender === consoleWindow?.webContents && name === availableUpdate?.name) noticePending = false;
+});
+ipcMain.handle("updates:download", async (event, name) => {
+  requireConsole(event);
+  if (checking) await checking.promise;
+  if (downloading || !availableUpdate || name !== availableUpdate.name) {
+    return { error: "版本信息已变化，请重新检查更新。" };
+  }
+  noticePending = false;
+  downloading = true;
+  downloadPercent = 0;
+  try {
+    const file = await Updates.downloadInstaller(session.fromPartition("puppy-updates"), availableUpdate,
+      app.getPath("downloads"), percent => {
+        if (percent === downloadPercent) return;
+        downloadPercent = percent;
+        sendUpdate("updates:progress", percent);
+      });
+    shell.showItemInFolder(file);
+    sendUpdate("updates:finished", true);
+    return { ok: true };
+  } catch {
+    sendUpdate("updates:finished", false);
+    return { ok: false };
+  } finally {
+    downloading = false;
+  }
+});
+function runtimeInfo() {
+  return { platform: process.platform, version: appVersion, packaged: app.isPackaged, update: noticePending || downloading ? updateInfo() : null,
+    startup: isStartupEnabled(), settingsError: settingsLoadError,
+    inputAvailable: isWindows ? Boolean(scrollListener) : Boolean(macInputListener),
+    musicAvailable: Boolean(musicListener) && musicState !== "unknown",
+    petVisible: Boolean(petWindow && !petWindow.isDestroyed() && petWindow.isVisible()) };
+}
+ipcMain.handle("settings:get", () => ({ settings, runtime: runtimeInfo(), assetBaseUrl: customGifBaseUrl() }));
+async function copyGif(chosen) {
+  const stat = await fs.promises.stat(chosen);
+  if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的 GIF 文件。");
+  const data = await fs.promises.readFile(chosen);
+  if (data.length > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的 GIF 文件。");
+  const durationMs = readGifDuration(data);
+  const asset = `custom-${randomUUID()}.gif`;
+  await fs.promises.writeFile(path.join(customGifDirectory(), asset), data, { flag: "wx", mode: 0o600 });
+  pendingGifImports.add(asset);
+  return { asset, metadata: { name: path.basename(chosen).slice(0, 160), durationMs } };
+}
+
+ipcMain.handle("gif:import", async (event, remaining) => {
+  requireConsole(event);
+  const result = await dialog.showOpenDialog(consoleWindow, {
+    title: "选择 GIF 动画", buttonLabel: "导入 GIF", properties: ["openFile", "multiSelections"],
+    filters: [{ name: "GIF 动画", extensions: ["gif"] }]
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  const limit = Math.min(remaining, 100 - Object.keys(settings.customAssets).length - pendingGifImports.size);
+  if (!Number.isInteger(limit) || result.filePaths.length > limit)
+    throw new Error(`本地素材最多保留 100 个 GIF，本次最多可导入 ${Math.max(0, limit)} 个。`);
+  await fs.promises.mkdir(customGifDirectory(), { recursive: true });
+  const files = [];
+  for (const chosen of result.filePaths) {
+    try {
+      files.push(await copyGif(chosen));
+    } catch (error) {
+      discardGifs(files.map(file => file.asset));
+      throw new Error(`${path.basename(chosen)} 导入失败，已取消本次导入。 ${error.message}`);
+    }
+  }
+  return { files, assetBaseUrl: customGifBaseUrl() };
+});
+function discardGifs(ids) {
+  for (const id of ids) {
+    if (!pendingGifImports.has(id) || Object.hasOwn(settings.customAssets, id)) continue;
+    fs.rmSync(path.join(customGifDirectory(), id), { force: true });
+    pendingGifImports.delete(id);
+  }
+}
+ipcMain.handle("gif:discard", (event, ids) => {
+  requireConsole(event);
+  if (Array.isArray(ids)) discardGifs(ids);
+});
+ipcMain.handle("settings:save", (event, next) => {
+  requireConsole(event);
+  // Existing overlapping schedules should still load so they can be corrected.
+  const conflict = Settings.conflict(Settings.validate(next));
+  if (conflict) throw new Error(conflict.message);
+  return persistSettings(next);
+});
+ipcMain.handle("settings:reset", event => {
+  requireConsole(event);
+  // Reset interactions while preserving the user's imported files and folders.
+  return persistSettings({ ...Settings.defaults(), customAssets: settings.customAssets, gifFolders: settings.gifFolders });
+});
+ipcMain.handle("console:open", () => createConsoleWindow());
+ipcMain.handle("console:reveal-settings", event => { requireConsole(event); return require("electron").shell.openPath(app.getPath("userData")); });
+ipcMain.handle("console:startup", (event, enabled) => {
+  requireConsole(event);
+  if (!app.isPackaged) throw new Error("请安装打包后的客户端，再设置登录时启动。");
+  app.setLoginItemSettings(isWindows ? { ...getWindowsLoginOptions(), name: startupEntryName, openAtLogin: Boolean(enabled), enabled: Boolean(enabled) } : { openAtLogin: Boolean(enabled) });
+  rebuildTrayMenu();
+  if (isMac) createMacMenu();
+  if (isStartupEnabled() !== Boolean(enabled)) throw new Error("系统未能保存自启动设置，请在系统登录项中检查。");
+  return isStartupEnabled();
+});
+ipcMain.handle("console:toggle-pet", event => {
+  requireConsole(event);
+  if (!petWindow || petWindow.isDestroyed()) createPetWindow();
+  else if (petWindow.isVisible()) petWindow.hide();
+  else petWindow.showInactive();
+  return runtimeInfo().petVisible;
+});
+ipcMain.handle("pet:scale", (event, scale) => {
+  if (event.sender !== petWindow?.webContents || !Number.isFinite(scale)) return;
+  persistSettings({ ...settings, general: { ...settings.general, scale: Math.min(2, Math.max(.6, scale)) } });
+});
 let tray = null;
 let pendingTaskComplete = false;
+let typingReady = false;
+let pendingTyping = null;
 let nativeDragOffset = null;
 let ignoringMouseEvents = null;
 let scrollListener = null;
 let macInputListener = null;
 let musicListener = null;
-let musicState = "idle";
+let musicState = "unknown";
 
 const hasTaskCompleteFlag = process.argv.includes("--task-complete");
 const lock = app.requestSingleInstanceLock();
@@ -33,6 +305,10 @@ if (!lock) {
       sendTaskComplete();
     }
 
+    if (!argv.includes("--task-complete")) {
+      ensureMacTray();
+      createConsoleWindow();
+    }
     if (petWindow) {
       if (isMac) {
         petWindow.showInactive();
@@ -43,10 +319,29 @@ if (!lock) {
     }
   });
 
+  app.on("activate", () => {
+    if (app.isReady()) {
+      ensureMacTray();
+      createConsoleWindow();
+    }
+  });
+
   app.whenReady().then(() => {
+    readSettings();
+    uiChannel = createChannel({
+      directory: app.getPath("userData"), notify: deliverUI,
+      demo: isDemo && !app.isPackaged,
+      fetch: (url, options) => net.fetch(url, options),
+    });
+    if (!process.env.LINE_PUPPY_TEST) {
+      uiChannel.start();
+      require("electron").powerMonitor.on("resume", uiChannel.refresh);
+    }
     if (isWindows) repairWindowsLoginItem();
 
     if (isMac) {
+      // Expose the control panel's focused field role to the native keycap helper.
+      app.setAccessibilitySupportEnabled(true);
       if (typeof app.setActivationPolicy === "function") {
         app.setActivationPolicy("accessory");
       } else {
@@ -55,7 +350,7 @@ if (!lock) {
 
       app.setAboutPanelOptions({
         applicationName: "line puppy",
-        applicationVersion: app.getVersion(),
+        applicationVersion: require("./package.json").version,
         copyright: "remake1026",
       });
 
@@ -67,9 +362,11 @@ if (!lock) {
     }
 
     createPetWindow();
-    if (isMac && !startMacInputListener()) registerMacSaveShortcut();
-    if (isWindows) startGlobalScrollListener();
-    if (isWindows) startMusicListener();
+    if (!hasTaskCompleteFlag && !process.argv.includes("--background")) createConsoleWindow();
+    if (!process.env.LINE_PUPPY_TEST && isMac && !startMacInputListener()) registerMacSaveShortcut();
+    if (!process.env.LINE_PUPPY_TEST && isWindows) startGlobalScrollListener();
+    if (!process.env.LINE_PUPPY_TEST && (isMac || isWindows)) startMusicListener();
+    if (!process.env.LINE_PUPPY_TEST && !hasTaskCompleteFlag) void checkUpdates(true);
 
     if (hasTaskCompleteFlag) {
       pendingTaskComplete = true;
@@ -81,6 +378,12 @@ if (!lock) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
+  });
+
+  // Keep the tray and input listeners if the user cancels the unsaved-edits prompt.
+  app.on("will-quit", () => {
+    uiChannel?.stop();
     if (isMac) globalShortcut.unregister("Command+S");
     if (musicListener) {
       musicListener.kill();
@@ -112,7 +415,7 @@ function registerMacSaveShortcut() {
 function startNativeListener(helperPath, label, onLine, onExit, onError, onStart) {
   const child = spawn(helperPath, [String(process.pid)], {
     windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [onLine === handleInputAction && isMac ? "pipe" : "ignore", "pipe", "pipe"],
   });
   onStart?.(child);
   const lines = createInterface({ input: child.stdout });
@@ -129,26 +432,62 @@ function startNativeListener(helperPath, label, onLine, onExit, onError, onStart
   return child;
 }
 
+// The helper can start before the renderer subscribes or loads its settings.
+// Collapse early repeats into a single tap or hold, without buffering key data.
+ipcMain.on("pet:typing-ready", event => {
+  if (event.sender !== petWindow?.webContents || typingReady) return;
+  typingReady = true;
+  const pressed = pendingTyping;
+  pendingTyping = null;
+  if (pressed === null || pendingTaskComplete) return;
+  handleInputAction("typing-down");
+  if (!pressed) handleInputAction("typing-up");
+});
+
+function handleInputAction(line) {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  if (line === "wheel") return petWindow.webContents.send("pet:scroll");
+  const match = /^(send|good|delete|undo|typing)-(down|up)$/.exec(line);
+  if (!match || !settings.features[match[1]].enabled) return;
+  if (match[1] === "typing" && !typingReady) {
+    if (match[2] === "down" || pendingTyping !== null) pendingTyping = match[2] === "down";
+    return;
+  }
+  petWindow.webContents.send("pet:keyboard-effect", { effect: match[1], pressed: match[2] === "down" });
+}
+
 function startGlobalScrollListener() {
   const helperPath = app.isPackaged
     ? path.join(process.resourcesPath, "native", "ScrollListener.exe")
     : path.join(__dirname, "native", "ScrollListener.exe");
   let child;
-  child = startNativeListener(helperPath, "Scroll listener", (line) => {
-    if (!petWindow || petWindow.isDestroyed()) return;
-    if (line === "wheel") {
-      petWindow.webContents.send("pet:scroll");
-    } else {
-      const match = /^(send|good|delete|undo)-(down|up)$/.exec(line);
-      if (match) petWindow.webContents.send("pet:keyboard-effect", { effect: match[1], pressed: match[2] === "down" });
-    }
-  }, () => {
+  child = startNativeListener(helperPath, "Scroll listener", handleInputAction, () => {
     if (scrollListener === child) scrollListener = null;
   }, undefined, (listener) => {
     child = listener;
     scrollListener = listener;
   });
 }
+
+// One-way layout updates for the native keycap panel. Keystroke labels never cross IPC.
+let keycapAnchor = null;
+function syncKeycapPanel() {
+  const input = macInputListener?.stdin;
+  if (!input?.writable || !petWindow || petWindow.isDestroyed()) return;
+  if (!keycapAnchor || !petWindow.isVisible() || !settings.features.typing.enabled) {
+    input.write("hide\n");
+    return;
+  }
+  const { x, y } = petWindow.getContentBounds();
+  const { opacity, alwaysOnTop } = settings.general;
+  input.write([x + keycapAnchor.x, y + keycapAnchor.y, keycapAnchor.scale, opacity, Number(alwaysOnTop)].join(" ") + "\n");
+}
+ipcMain.on("pet:keycap-anchor", (event, anchor) => {
+  if (!isMac || event.sender !== petWindow?.webContents) return;
+  if (anchor && ![anchor.x, anchor.y, anchor.scale].every(Number.isFinite)) return;
+  keycapAnchor = anchor;
+  syncKeycapPanel();
+});
 
 function startMacInputListener() {
   const helperPath = app.isPackaged
@@ -161,21 +500,15 @@ function startMacInputListener() {
   }
 
   let child;
-  child = startNativeListener(helperPath, "Mac input listener", (line) => {
-    if (!petWindow || petWindow.isDestroyed()) return;
-    if (line === "wheel") {
-      petWindow.webContents.send("pet:scroll");
-      return;
-    }
-    const match = /^(send|good|delete|undo)-(down|up)$/.exec(line);
-    if (match) {
-      petWindow.webContents.send("pet:keyboard-effect", { effect: match[1], pressed: match[2] === "down" });
-    }
-  }, () => {
+  child = startNativeListener(helperPath, "Mac input listener", handleInputAction, () => {
     if (macInputListener === child) macInputListener = null;
   }, undefined, (listener) => {
     child = listener;
     macInputListener = listener;
+    listener.stdin.on("error", error => {
+      if (error.code !== "EPIPE") console.error("Unable to update keycap position:", error.message);
+    });
+    syncKeycapPanel();
   });
   return true;
 }
@@ -212,18 +545,31 @@ function createPetWindow() {
     windowOptions.enableLargerThanScreen = true;
   }
 
+  typingReady = false;
+  pendingTyping = null;
+  // Give the native helper a provisional position before the first layout IPC.
+  // The renderer replaces it with the measured position, or null to hide.
+  keycapAnchor = isMac && !hasTaskCompleteFlag && settings.features.typing.enabled
+    ? { x: windowOptions.width / 2, y: windowOptions.height / 3, scale: settings.general.scale }
+    : null;
   petWindow = new BrowserWindow(windowOptions);
 
+  petWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  petWindow.webContents.on("will-navigate", e => e.preventDefault());
   petWindow.setBackgroundColor("#00000000");
-  petWindow.setAlwaysOnTop(true, "screen-saver");
+  applyWindowSettings();
 
   if (isMac) {
+    for (const event of ["show", "hide", "move", "resize"]) petWindow.on(event, syncKeycapPanel);
     petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     petWindow.setWindowButtonVisibility(false);
     petWindow.setIgnoreMouseEvents(true, { forward: true });
     ignoringMouseEvents = true;
   }
 
+  petWindow.on("close", event => {
+    if (!quitting) { event.preventDefault(); petWindow.hide(); }
+  });
   petWindow.loadFile(path.join(__dirname, "index.html"));
 
   petWindow.webContents.once("did-finish-load", () => {
@@ -262,6 +608,20 @@ function loadNativeImage(filePath) {
   }
 }
 
+function ensureMacTray() {
+  if (!isMac || quitting) return;
+  if (tray && !tray.isDestroyed()) {
+    // A detached macOS status item can still exist near the bottom of the screen.
+    const { x, y, width, height } = tray.getBounds();
+    const cx = x + width / 2, cy = y + height / 2;
+    if (width > 0 && height > 0 && screen.getAllDisplays().some(({ bounds }) =>
+      cx >= bounds.x && cx < bounds.x + bounds.width &&
+      cy >= bounds.y && cy < bounds.y + 48)) return;
+    tray.destroy();
+  }
+  createTray();
+}
+
 function createTray() {
   if (isWindows) {
     tray = new Tray(path.join(__dirname, "assets", "tray-icon.ico"));
@@ -285,11 +645,8 @@ function createTray() {
   const trayIcon = image.resize({ width: 18, height: 18 });
   trayIcon.setTemplateImage(false);
   tray = new Tray(trayIcon);
-  tray.setToolTip("line puppy");
+  tray.setToolTip(isDemo ? "线条小狗 Demo" : "线条小狗");
   rebuildTrayMenu();
-  tray.on("click", () => {
-    tray.popUpContextMenu();
-  });
 }
 
 function rebuildTrayMenu() {
@@ -329,7 +686,7 @@ function getWindowsLoginOptions() {
     // Electron 42 quotes each component while writing the Windows Run command.
     // Supplying already-quoted strings escapes those quotes into the argument.
     path: process.execPath,
-    args: app.isPackaged ? [] : [app.getAppPath()],
+    args: app.isPackaged ? ["--background"] : [app.getAppPath()],
   };
 }
 
@@ -374,11 +731,14 @@ function repairWindowsLoginItem() {
 }
 
 function startMusicListener() {
-  const helper = app.isPackaged
-    ? path.join(process.resourcesPath, "native", "MusicListener.exe")
-    : path.join(__dirname, "native", "MusicListener.exe");
+  const helper = path.join(app.isPackaged ? process.resourcesPath : __dirname, "native",
+    isMac ? "MacMusicListener" : "MusicListener.exe");
   const publish = (state) => {
+    const availabilityChanged = (musicState === "unknown") !== (state === "unknown");
     musicState = state;
+    if (availabilityChanged && consoleWindow && !consoleWindow.isDestroyed()) {
+      consoleWindow.webContents.send("music:available", state !== "unknown");
+    }
     if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send("pet:music-state", state);
   };
   let child;
@@ -390,6 +750,7 @@ function startMusicListener() {
     child = listener;
     musicListener = listener;
   });
+  return child;
 }
 
 function isStartupEnabled() {
@@ -415,7 +776,8 @@ async function clearAppCache() {
 
 function buildUtilityMenu(includeQuit) {
   const items = [
-    { label: "line puppy", enabled: false },
+    { label: "打开小狗控制台", click: createConsoleWindow },
+    { label: "显示桌面小狗", click: () => { if (!petWindow || petWindow.isDestroyed()) createPetWindow(); else petWindow.showInactive(); } },
     { type: "separator" },
     {
       label: isWindows ? "开机自启动" : "登录时启动",
@@ -551,3 +913,5 @@ function getPetBoundsInWindow(bounds, windowWidth, windowHeight) {
     height: normalizedHeight,
   };
 }
+
+if (process.env.LINE_PUPPY_TEST) module.exports = { deliverUI, checkUpdates, getKeycapAnchor: () => keycapAnchor, handleInputAction, startMusicListener, getPet: () => petWindow, getConsole: () => consoleWindow, getTray: () => tray, readSettings, getSettings: () => settings };

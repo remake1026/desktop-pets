@@ -3,8 +3,9 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 const { test } = require("node:test");
+const PetSettings = require("../settings");
 
-function fixture({ includeStartup = false } = {}) {
+function fixture({ includeStartup = false, earlyTap = false } = {}) {
   let now = 0, timerId = 0;
   let minuteOfDay = 8 * 60;
   let dayOfMonth = 14;
@@ -29,7 +30,7 @@ function fixture({ includeStartup = false } = {}) {
           entry.fn(event);
         }
       },
-      getBoundingClientRect() { return { left: 0, top: 0, right: 170, bottom: 150 }; },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 170, bottom: 150, width: 170, height: 150 }; },
     };
     elements.set(id, node);
     return node;
@@ -41,19 +42,32 @@ function fixture({ includeStartup = false } = {}) {
     setInterval() {},
     screenX: 0, screenY: 0,
     addEventListener() {},
-    linePuppyWindow: { resize() {}, onTaskComplete() {}, onScroll(fn) { onScroll = fn; }, onKeyboardEffect(fn) { onKeyboardEffect = fn; }, onMusicState(fn) { onMusicState = fn; } },
+    linePuppyWindow: {
+      getSettings() { return { settings: PetSettings.defaults() }; },
+      setKeycapAnchor(anchor) { window.anchor = anchor; },
+      onSettings() {}, resize() {}, onTaskComplete() {},
+      onScroll(fn) { onScroll = fn; },
+      onKeyboardEffect(fn) { onKeyboardEffect = fn; },
+      typingReady() {
+        if (!earlyTap) return;
+        onKeyboardEffect({ effect: "typing", pressed: true });
+        onKeyboardEffect({ effect: "typing", pressed: false });
+      },
+      onMusicState(fn) { onMusicState = fn; },
+    },
   };
   const context = vm.createContext({
-    window, performance: { now: () => now },
+    window, PetSettings, performance: { now: () => now },
     Date: class {
       getHours() { return Math.floor(minuteOfDay / 60); }
       getMinutes() { return minuteOfDay % 60; }
       getFullYear() { return 2026; }
       getMonth() { return 8; }
       getDate() { return dayOfMonth; }
+      getDay() { return new Date(2026, 8, dayOfMonth).getDay(); }
     },
     document: { querySelector: element, querySelectorAll: () => [] },
-  });
+  }, { microtaskMode: "afterEvaluate" });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../pet.js"), "utf8"), context);
   const f = {
     run: code => vm.runInContext(code, context),
@@ -91,12 +105,65 @@ test("startup waits for loading, plays once in full, and resists pointer effects
   f.hit.emit("click"); assert.equal(f.state(), "click");
 });
 
+test("a tap during settings load survives startup and stops after release", () => {
+  const f = fixture({ includeStartup: true, earlyTap: true });
+  assert.equal(f.state(), "typing");
+  assert.equal(f.pet.src, "assets/pause.gif");
+  f.load();
+  f.advance(2500);
+  assert.equal(f.state(), "default");
+});
+
+test("typing can start on the first key before the intro loads or finishes", () => {
+  for (const introLoaded of [false, true]) {
+    const f = fixture({ includeStartup: true });
+    if (introLoaded) { f.load(); f.advance(1000); }
+    assert.equal(f.state(), "startup");
+    assert.ok(f.run("Number.isFinite(window.anchor?.x) && Number.isFinite(window.anchor?.y)"),
+      "the native panel needs a position before the first key is sent to the renderer");
+    f.key("typing", true);
+    assert.equal(f.state(), "typing");
+    assert.equal(f.pet.src, "assets/pause.gif");
+    assert.ok(f.run("!startupPlaying && cancelStartup === null"));
+    f.load();
+    f.advance(3100);
+    assert.equal(f.state(), "typing", "the old intro timer must not interrupt a held key");
+    f.key("typing", false);
+    f.advance(2399); assert.equal(f.state(), "typing");
+    f.advance(1); assert.equal(f.state(), "default");
+  }
+});
+
+test("disabled typing and pending celebrations retain startup behavior", () => {
+  const disabled = fixture({ includeStartup: true });
+  disabled.run("petConfig.features.typing.enabled = false; syncKeycapAnchor()");
+  disabled.key("typing", true);
+  assert.equal(disabled.state(), "startup");
+  assert.equal(disabled.run("window.anchor"), null);
+  const waiting = fixture({ includeStartup: true });
+  waiting.load(); waiting.run("playTaskComplete()");
+  waiting.key("typing", true); waiting.key("typing", false);
+  waiting.advance(2900);
+  assert.equal(waiting.state(), "taskComplete");
+  assert.equal(waiting.run("window.anchor"), null);
+});
+
 test("startup defers meal playback and recovers if the image cannot load", () => {
   const f = fixture({ includeStartup: true });
   f.time(12, 0); assert.equal(f.state(), "startup");
   f.load(); f.advance(2900); assert.equal(f.state(), "mealtime");
   const broken = fixture({ includeStartup: true });
   broken.pet.emit("error"); assert.equal(broken.state(), "default");
+});
+
+test("turning off scroll ignores input and turning it back on restores playback", () => {
+  const f = fixture();
+  f.run("petConfig.features.scroll.enabled = false; applyConfig(petConfig)");
+  f.wheel();
+  assert.equal(f.state(), "default");
+  f.run("petConfig.features.scroll.enabled = true; applyConfig(petConfig)");
+  f.wheel();
+  assert.equal(f.state(), "scroll");
 });
 
 test("one wheel event plays all 18 frames before returning to default", () => {
@@ -326,9 +393,9 @@ test("music alternates equal-length asset groups and resets on pause", () => {
   f.music("playing"); assert.match(f.pet.src, /music\.gif/);
 });
 
-test("video and unknown output exit immediately; music restarts after pause", () => {
+test("idle, video and unknown output exit immediately; music restarts after pause", () => {
   const f = fixture();
-  for (const state of ["blocked", "unknown"]) {
+  for (const state of ["idle", "blocked", "unknown"]) {
     f.music("playing"); f.music(state); assert.equal(f.state(), "default");
     f.advance(2000); assert.equal(f.state(), "default");
   }
@@ -347,4 +414,89 @@ test("music restores after input, can cover meals, and preserves startup", () =>
   const starting = fixture({ includeStartup: true }); starting.music("playing");
   assert.equal(starting.state(), "startup"); starting.load(); starting.advance(2900);
   assert.equal(starting.state(), "music");
+});
+
+test("music uses a custom second GIF and a pause cancels the next cycle immediately", () => {
+  const f = fixture();
+  f.run('petConfig.features.music.secondAsset = "heart.gif"; applyConfig(petConfig);');
+  f.music("playing");
+  f.load();
+  f.advance(9600);
+  assert.match(f.pet.src, /heart\.gif/);
+  f.load();
+  f.music("paused");
+  assert.equal(f.state(), "default");
+  f.advance(12000);
+  assert.equal(f.state(), "default");
+  f.music("playing");
+  assert.match(f.pet.src, /music\.gif/);
+});
+
+test("typing finishes a tap, loops across short gaps and yields to existing key effects", () => {
+  const f = fixture();
+  f.key("typing", true);
+  const src = f.pet.src;
+  assert.match(src, /pause\.gif/);
+  f.load(); f.key("typing", false);
+  f.advance(2499); assert.equal(f.state(), "typing");
+  f.advance(1); assert.equal(f.state(), "default");
+  f.key("typing", true); f.load();
+  const second = f.pet.src;
+  f.advance(1000);
+  assert.equal(f.state(), "typing");
+  f.key("typing", false);
+  f.advance(1810); f.key("typing", true); f.key("typing", false);
+  f.advance(200);
+  assert.equal(f.pet.src, second);
+  f.advance(2490);
+  assert.equal(f.state(), "default");
+  for (const effect of ["send", "delete", "good", "undo"]) {
+    f.key("typing", true); f.load(); f.key("typing", false);
+    f.key(effect, true); f.load(); f.key(effect, false);
+    f.advance(550);
+    assert.equal(f.state(), effect);
+    f.advance(1500);
+    assert.equal(f.state(), "default");
+  }
+});
+
+test("typing respects the switch and locked schedules, then returns to music", () => {
+  const f = fixture();
+  f.run("petConfig.features.typing.enabled = false");
+  f.key("typing", true); assert.equal(f.state(), "default");
+  f.run("petConfig.features.typing.enabled = true");
+  f.time(5, 20); f.key("typing", true); f.key("typing", false);
+  assert.equal(f.state(), "love520");
+  f.time(8, 0); f.music("playing");
+  f.key("typing", true); f.load(); f.key("typing", false);
+  f.advance(2499); assert.equal(f.state(), "typing");
+  f.advance(1); assert.equal(f.state(), "music");
+});
+
+test("overlapping typing-downs keep the same decoded GIF, then release cleanly", () => {
+  const f = fixture();
+  f.key("typing", true);
+  f.load();
+  const src = f.pet.src;
+  assert.equal(src, "assets/pause.gif");
+  for (let i = 0; i < 26; i++) {
+    f.advance(50);
+    f.key("typing", true);
+    assert.equal(f.pet.src, src);
+    assert.equal(f.state(), "typing");
+  }
+  f.key("typing", false);
+  f.advance(2699);
+  assert.equal(f.state(), "typing");
+  f.advance(1);
+  assert.equal(f.state(), "default");
+});
+
+test("typing holds for the full gap after a long press with no auto-repeat", () => {
+  const f = fixture();
+  f.key("typing", true); f.load();
+  f.advance(4150);
+  f.key("typing", false);
+  f.advance(2349); assert.equal(f.state(), "typing");
+  f.advance(1); assert.equal(f.state(), "default");
 });

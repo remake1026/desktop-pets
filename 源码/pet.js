@@ -1,3 +1,6 @@
+let customAssetBaseUrl = "";
+let petConfig = PetSettings.defaults();
+const enabled = id => petConfig.features[id]?.enabled !== false;
 const animations = {
   default: "assets/sleep.gif",
   hover: "assets/jump.gif",
@@ -10,6 +13,7 @@ const animations = {
   send: "assets/send.gif",
   good: "assets/good.gif",
   delete: "assets/delete.gif",
+  typing: "assets/pause.gif",
   undo: "assets/undo.gif",
   love520: "assets/520.gif",
   love521: "assets/521.gif",
@@ -31,6 +35,7 @@ const priority = {
   send: 3,
   good: 3,
   delete: 3,
+  typing: 3,
   undo: 3,
   drag: 4,
   taskComplete: 5,
@@ -44,15 +49,17 @@ const priority = {
   sleep2: 1,
 };
 
-const TASK_COMPLETE_GIF_DURATION_MS = 2060;
+let TASK_COMPLETE_GIF_DURATION_MS = 2060;
 const TASK_COMPLETE_PLAY_COUNT = 2;
-const HEART_GIF_DURATION_MS = 1440;
+let HEART_GIF_DURATION_MS = 1440;
 // turn on.gif: 18 frames, including the first and last frame pauses.
-const STARTUP_GIF_DURATION_MS = 2900;
+let STARTUP_GIF_DURATION_MS = 2900;
 // scroll.gif: 18 frames, 80 ms per frame.
-const SCROLL_GIF_DURATION_MS = 1440;
+let SCROLL_GIF_DURATION_MS = 1440;
 const SCROLL_IDLE_MS = 160;
-const KEYBOARD_GIF_DURATION_MS = { send: 1740, good: 1000, delete: 1840, undo: 2000 };
+const KEYBOARD_GIF_DURATION_MS = { send: 1740, good: 1000, delete: 1840, undo: 2000, typing: 500 };
+// Keep the original gap between keystrokes, plus two seconds after the last release.
+const TYPING_GAP_MS = 320 + 2000;
 const GOOD_PLAY_COUNT = 2;
 const MUSIC_ANIMATIONS = [
   // Both groups last 9.6 seconds: 1.6s × 6 and 1.92s × 5.
@@ -65,12 +72,8 @@ const SCHEDULED_ANIMATIONS = [
   { time: "05:21", effect: "love521" }, // 05:21:00–05:21:59
   { time: "17:21", effect: "love521" }, // 17:21:00–17:21:59
 ];
-const TIMED_INTERACTION_WINDOWS = [
-  { start: 10 * 60 + 30, end: 10 * 60 + 40, effect: "morningReading" },
-  { start: 10 * 60 + 40, end: 10 * 60 + 50, effect: "morningDrink" },
-  { start: 18 * 60, end: 19 * 60, effect: "afterWork" },
-];
-const MEALTIME_WINDOWS = [[9 * 60 + 30, 10 * 60 + 10], [12 * 60, 13 * 60], [20 * 60, 21 * 60]];
+const timedEffects = ["morningReading", "morningDrink", "afterWork"];
+let customTimers = [];
 const NIGHTTIME_WINDOWS = [
   { start: 23 * 60, end: 24 * 60, effect: "sleep", interruptible: true },
   { start: 0, end: 2 * 60, effect: "sleep2", interruptible: true },
@@ -103,8 +106,10 @@ let lastScrollTime = 0;
 let scrollPlaybackId = 0;
 let startupPlaying = false;
 let startupPlayed = false;
+let cancelStartup = null;
 let taskCompleteAfterStartup = false;
 const keyboardPressed = Object.fromEntries(Object.keys(KEYBOARD_GIF_DURATION_MS).map(effect => [effect, false]));
+let lastTypingRelease = -Infinity;
 let keyboardTimer = 0;
 let keyboardLoadListener = null;
 let keyboardErrorListener = null;
@@ -132,8 +137,28 @@ const hitArea = document.querySelector("#pet-hit-area");
 const controls = document.querySelector("#controls");
 const scaleHandle = document.querySelector("#scale-handle");
 const closeTip = document.querySelector("#close-tip");
+function syncKeycapAnchor() {
+  if (!window.linePuppyWindow?.setKeycapAnchor) return;
+  // The native listener handles the first key before its event reaches this renderer.
+  // Keep the anchor ready throughout the intro so that first letter can appear.
+  if (!enabled("typing") || isScheduledAnimationLocked() || ["taskComplete", "drag"].includes(currentState)) {
+    window.linePuppyWindow.setKeycapAnchor(null);
+    return;
+  }
+  const box = pet.getBoundingClientRect();
+  // The first opaque row of the ears in pause.gif is 69/240.
+  const top = petConfig.features.typing.asset === "pause.gif" ? 0.285 : 0.12;
+  window.linePuppyWindow.setKeycapAnchor({
+    x: box.left + box.width * 0.48, y: box.top + box.height * top, scale,
+  });
+}
+
+// Electron applies the window resize asynchronously. Re-anchor after layout settles.
+window.addEventListener("resize", syncKeycapAnchor);
+pet.addEventListener("load", syncKeycapAnchor);
 
 function setPetState(nextState, options = {}) {
+  if (nextState !== "default" && !enabled(nextState)) return;
   if (startupPlaying && nextState !== "startup") return;
   if (isScheduledAnimationLocked() && nextState !== currentState) return;
   if (!animations[nextState]) {
@@ -144,7 +169,7 @@ function setPetState(nextState, options = {}) {
     if (hasInterruptibleScheduledAnimation()) nextState = scheduledEffect;
     else if (hasTimedInteraction()) nextState = timedInteractionEffect;
     else if (isMealtime()) nextState = "mealtime";
-    else if (musicPlaybackState === "playing") nextState = "music";
+    else if (enabled("music") && musicPlaybackState === "playing") nextState = "music";
   }
 
   if (!options.force && priority[nextState] < priority[currentState]) {
@@ -160,16 +185,13 @@ function setPetState(nextState, options = {}) {
   if (currentState === "music" && nextState !== "music") clearMusicCycle();
   if (isKeyboardEffect(currentState) && nextState !== currentState) clearKeyboardEffect();
 
-  if (img.dataset.current === nextSrc) {
-    currentState = nextState;
-
-    return;
-  }
-
   currentState = nextState;
+  syncKeycapAnchor();
+  if (img.dataset.current === nextSrc && nextState !== "music" && !isKeyboardEffect(nextState)) return;
   img.dataset.current = nextSrc;
   img.src = nextState === "scroll" ? `${nextSrc}?play=${++scrollPlaybackId}`
     : nextState === "music" ? `${nextSrc}?play=${++musicPlaybackId}`
+    : nextState === "typing" ? nextSrc
     : isKeyboardEffect(nextState) ? `${nextSrc}?play=${++keyboardPlaybackId}`
     : (nextState === "love520" || nextState === "love521") ? `${nextSrc}?play=${++scheduledPlaybackId}` : nextSrc;
   if (nextState === "music") startMusicCycle();
@@ -238,10 +260,10 @@ function startMusicCycle() {
 
 function handleMusicState(state) {
   if (!["playing", "paused", "idle", "blocked", "unknown"].includes(state)) return;
-  musicPlaybackState = state;
+  musicPlaybackState = enabled("music") ? state : "idle";
 
   // Pause, stop, or unsupported output immediately restores the default pet.
-  if ((state === "paused" || state === "blocked" || state === "unknown") && currentState === "music") {
+  if (musicPlaybackState !== "playing" && currentState === "music") {
     suppressHoverUntilLeave = isHovering;
     resetMusicPlaylist();
     setPetState("default", { force: true });
@@ -250,6 +272,7 @@ function handleMusicState(state) {
 }
 
 function updateMusicAnimation() {
+  if (!enabled("music")) return;
   if (startupPlaying || isScheduledAnimationLocked() || isPressing || isDragging || isScaling) return;
   if (musicPlaybackState === "playing" && ["default", "mealtime", "sleep", "sleep2", "morningReading", "morningDrink", "afterWork"].includes(currentState)) {
     // Calling the default resolver here would immediately restore an
@@ -260,16 +283,15 @@ function updateMusicAnimation() {
 }
 
 function updateTimedInteractions(date = new Date()) {
-  const minute = date.getHours() * 60 + date.getMinutes();
-  const animation = TIMED_INTERACTION_WINDOWS.find(item => minute >= item.start && minute < item.end);
-  if (!animation) {
+  const effect = timedEffects.concat(customTimers).find(id => PetSettings.active(petConfig, id, date));
+  if (!effect) {
     if (timedInteractionPlaying) stopTimedInteraction();
     return;
   }
-  if (timedInteractionPlaying && timedInteractionEffect === animation.effect) return;
+  if (timedInteractionPlaying && timedInteractionEffect === effect) return;
   if (startupPlaying || isScheduledAnimationLocked() || isDragging || isPressing || isScaling || currentState === "taskComplete") return;
   if (timedInteractionPlaying) stopTimedInteraction(false);
-  playTimedInteraction(animation);
+  playTimedInteraction(effect);
 }
 
 function stopTimedInteraction(restore = true) {
@@ -281,7 +303,7 @@ function stopTimedInteraction(restore = true) {
   setPetState("default", { force: true });
 }
 
-function playTimedInteraction({ effect }) {
+function playTimedInteraction(effect) {
   setPetState(effect, { force: true });
   timedInteractionPlaying = true;
   timedInteractionEffect = effect;
@@ -291,8 +313,8 @@ function updateScheduledAnimations(date = new Date()) {
   const day = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
   const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
   const minute = date.getHours() * 60 + date.getMinutes();
-  const nightAnimation = NIGHTTIME_WINDOWS.find(item => minute >= item.start && minute < item.end);
-  const animation = nightAnimation || SCHEDULED_ANIMATIONS.find(item => item.time === time);
+  const nightAnimation = NIGHTTIME_WINDOWS.find(item => PetSettings.active(petConfig, item.effect, date));
+  const animation = nightAnimation || SCHEDULED_ANIMATIONS.find(item => PetSettings.active(petConfig, item.effect, date));
   if (!animation) {
     if (scheduledPlaying) stopScheduledAnimation();
     return;
@@ -341,6 +363,7 @@ function playScheduledAnimation({ effect, interruptible = false }, slot) {
   scheduledPlaying = true;
   scheduledEffect = effect;
   scheduledInterruptible = interruptible;
+  syncKeycapAnchor();
 }
 
 function isKeyboardEffect(state) {
@@ -357,12 +380,17 @@ function clearKeyboardEffect() {
 }
 
 function handleKeyboardEffect(action) {
-  if (!isKeyboardEffect(action?.effect)) return;
+  if (!isKeyboardEffect(action?.effect) || !enabled(action.effect)) return;
   const { effect, pressed } = action;
   keyboardPressed[effect] = Boolean(pressed);
+  if (effect === "typing" && !pressed) lastTypingRelease = performance.now();
   // Key release and auto-repeat never reset the animation or cut a cycle short.
   if (!pressed || currentState === effect) return;
-  if (startupPlaying || isScheduledAnimationLocked() || isDragging || isPressing || isScaling || currentState === "taskComplete") return;
+  if (isScheduledAnimationLocked() || isDragging || isPressing || isScaling || currentState === "taskComplete") return;
+  if (startupPlaying) {
+    if (effect !== "typing" || taskCompleteAfterStartup) return;
+    cancelStartup();
+  }
   clearClickEffect();
   clearKeyboardEffect();
   hideCloseTip();
@@ -376,7 +404,8 @@ function handleKeyboardEffect(action) {
   function finishCycle() {
     if (currentState !== effect) return;
     completedCycles++;
-    if (effect === "good" ? completedCycles < GOOD_PLAY_COUNT : effect !== "undo" && keyboardPressed[effect]) {
+    const typing = effect === "typing" && performance.now() - lastTypingRelease < TYPING_GAP_MS;
+    if (effect === "good" ? completedCycles < GOOD_PLAY_COUNT : effect !== "undo" && (keyboardPressed[effect] || typing)) {
       keyboardTimer = window.setTimeout(finishCycle, KEYBOARD_GIF_DURATION_MS[effect]);
     } else {
       finish();
@@ -392,16 +421,20 @@ function handleKeyboardEffect(action) {
 }
 
 function playStartupAnimation() {
-  if (startupPlayed) return;
+  if (startupPlayed || !enabled("startup")) return;
   startupPlayed = true;
   startupPlaying = true;
   let startupTimer = 0;
-  const finish = () => {
+  const cleanup = () => {
     window.clearTimeout(startupTimer);
     pet.removeEventListener("load", onLoad);
     pet.removeEventListener("error", finish);
     startupPlaying = false;
+    cancelStartup = null;
     suppressHoverUntilLeave = isHovering;
+  };
+  const finish = () => {
+    cleanup();
     setPetState("default", { force: true });
     if (taskCompleteAfterStartup) {
       taskCompleteAfterStartup = false;
@@ -412,6 +445,7 @@ function playStartupAnimation() {
     applyScale(scale);
     startupTimer = window.setTimeout(finish, STARTUP_GIF_DURATION_MS);
   };
+  cancelStartup = cleanup;
   pet.addEventListener("load", onLoad, { once: true });
   pet.addEventListener("error", finish, { once: true });
   setPetState("startup", { force: true });
@@ -419,7 +453,7 @@ function playStartupAnimation() {
 
 function isMealtime(date = new Date()) {
   const minute = date.getHours() * 60 + date.getMinutes();
-  return MEALTIME_WINDOWS.some(([start, end]) => minute >= start && minute < end);
+  return PetSettings.active(petConfig, "mealtime", date);
 }
 
 function updateMealtime() {
@@ -444,6 +478,7 @@ function clearScrollEffect() {
 }
 
 function playScrollEffect() {
+  if (!enabled("scroll")) return;
   if (startupPlaying || isScheduledAnimationLocked()) return;
   if (isDragging || isPressing || isScaling || currentState === "taskComplete") return;
   lastScrollTime = performance.now();
@@ -510,6 +545,7 @@ function getPetBoundsInWindow() {
 }
 
 function playTaskComplete() {
+  if (!enabled("taskComplete")) return;
   if (isScheduledAnimationLocked()) {
     taskCompleteAfterScheduled = true;
     return;
@@ -529,6 +565,7 @@ function playTaskComplete() {
 }
 
 function playHeartEffect() {
+  if (!enabled("click")) return;
   if (startupPlaying || isScheduledAnimationLocked()) return;
   clearClickEffect();
   hideCloseTip();
@@ -543,6 +580,7 @@ function playHeartEffect() {
 }
 
 function playJumpEffect() {
+  if (!enabled("hover")) return;
   if (startupPlaying || isScheduledAnimationLocked()) return;
   clearClickEffect();
   setPetState("hover", { force: true });
@@ -580,6 +618,7 @@ function applyScale(nextScale) {
 
   lastWindowSize = nextWindowSize;
   window.linePuppyWindow?.resize(nextWindowSize);
+  syncKeycapAnchor();
 }
 
 function clamp(value, min, max) {
@@ -687,7 +726,8 @@ function hideCloseTip() {
   }
 }
 
-pet.dataset.current = animations.default;
+pet.dataset.current = "";
+pet.src = animations.default;
 
 hitArea.addEventListener("mouseenter", enterHover);
 hitArea.addEventListener("mouseleave", leaveHover);
@@ -818,6 +858,7 @@ scaleHandle.addEventListener("pointerdown", (event) => {
     }
 
     isScaling = false;
+    window.linePuppyWindow?.persistScale(scale).catch(console.error);
     setPetState("default", { force: true });
   }
 
@@ -834,11 +875,61 @@ window.linePuppyWindow?.onScroll?.(playScrollEffect);
 window.linePuppyWindow?.onKeyboardEffect?.(handleKeyboardEffect);
 window.linePuppyWindow?.onMusicState?.(handleMusicState);
 
-// Recheck wall-clock time so startup, sleep/resume, and clock changes are handled.
-playStartupAnimation();
-updateMealtime();
-updateTimedInteractions();
-updateScheduledAnimations();
+function applyConfig(config) {
+  petConfig = PetSettings.validate(config);
+  for (const id of customTimers) { delete animations[id]; delete priority[id]; }
+  customTimers = Object.keys(petConfig.features).filter(id => id.startsWith("timer-"));
+  for (const id of customTimers) priority[id] = 1;
+  const gifSrc = asset => petConfig.customAssets[asset] ? customAssetBaseUrl + encodeURIComponent(asset) : `assets/${asset}`;
+  for (const [id, value] of Object.entries(petConfig.features)) animations[id] = gifSrc(value.asset);
+  const gifDuration = id => PetSettings.durations[petConfig.features[id].asset] || petConfig.customAssets[petConfig.features[id].asset]?.durationMs || 1000;
+  TASK_COMPLETE_GIF_DURATION_MS = gifDuration("taskComplete");
+  HEART_GIF_DURATION_MS = gifDuration("click");
+  STARTUP_GIF_DURATION_MS = gifDuration("startup");
+  SCROLL_GIF_DURATION_MS = gifDuration("scroll");
+  for (const id of Object.keys(KEYBOARD_GIF_DURATION_MS)) KEYBOARD_GIF_DURATION_MS[id] = gifDuration(id);
+  const { asset, secondAsset } = petConfig.features.music;
+  [asset, secondAsset].forEach((gif, index) => {
+    const animation = MUSIC_ANIMATIONS[index];
+    animation.src = gifSrc(gif);
+    animation.durationMs = PetSettings.durations[gif] || petConfig.customAssets[gif].durationMs;
+  });
+  resetMusicPlaylist();
+  // Decode ahead of the first keystroke, reuse the same URL between bursts.
+  if (enabled("typing") && window.Image) {
+    const warm = new window.Image();
+    warm.src = animations.typing;
+    warm.decode().catch(() => {});
+  }
+  keyboardPressed.typing = false;
+  lastTypingRelease = -Infinity;
+  // Release locks and timers before applying changed rules.
+  stopScheduledAnimation(false);
+  stopTimedInteraction(false);
+  clearKeyboardEffect();
+  clearScrollEffect();
+  clearClickEffect();
+  clearMusicCycle();
+  window.clearTimeout(taskCompleteTimer);
+  taskCompleteTimer = 0;
+  if (!enabled("music")) musicPlaybackState = "idle";
+  pet.dataset.current = "";
+  applyScale(petConfig.general.scale);
+  if (!startupPlaying) setPetState("default", { force: true });
+  updateMealtime(); updateTimedInteractions(); updateScheduledAnimations(); updateMusicAnimation();
+}
+window.linePuppyWindow?.onSettings(applyConfig);
+(async () => {
+  try {
+    const data = await window.linePuppyWindow?.getSettings();
+    if (data) { customAssetBaseUrl = data.assetBaseUrl || ""; applyConfig(data.settings); }
+  } catch (error) { console.error("Unable to load pet settings", error); }
+  // Avoid a temporary 1x layout that would clear native keys at a saved zoom.
+  if (!lastWindowSize.width) applyScale(scale);
+  playStartupAnimation();
+  updateMealtime(); updateTimedInteractions(); updateScheduledAnimations();
+  window.linePuppyWindow?.typingReady?.();
+})();
 window.setInterval(() => {
   updateMealtime();
   updateTimedInteractions();
@@ -853,4 +944,3 @@ window.linePuppy = {
   setScale: applyScale,
 };
 
-applyScale(scale);
