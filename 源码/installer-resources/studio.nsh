@@ -3,6 +3,8 @@
 !define STUDIO_NAME "Line Puppy Studio"
 
 !macro customHeader
+  ; Let Windows render the installer at the system DPI instead of bitmap scaling.
+  ManifestDPIAware true
   SetFont /LANG=2052 "Microsoft YaHei UI" 9
 !macroend
 
