@@ -4,13 +4,13 @@
 
 | 平台 | 发布版本 | 原生组件 | 构建 |
 | --- | --- | --- | --- |
-| Windows 10 / 11 x64 | v2.2.2 | native/TypingKeycaps.cs、ScrollListener.cs、MusicListener.cs、AudioSessions.cs | npm run dist:win |
-| macOS 12+ | v2.2.0 | native/TypingKeycaps.swift、MacInputListener.swift、MacMusicListener.swift | npm run dist:mac |
+| Windows 10 / 11 x64 | v2.3.0 | native/TypingKeycaps.cs、ScrollListener.cs、MusicListener.cs、AudioSessions.cs | npm run dist:win |
+| macOS 12+ | v2.3.0 | native/TypingKeycaps.swift、MacInputListener.swift、MacMusicListener.swift | npm run dist:mac |
 
 ## Windows 独立发布
 
 1. 退出桌宠，在 源码 目录运行 npm ci（依赖已就绪时无需重装）、npm test、npm run dist:win。
-2. 创建平台专属 Release 标签 v2.2.2-win，上传 dist/Line-Puppy-Studio-2.2.2-Windows-x64-Setup.exe 及 SHA256SUMS 文件。
+2. 创建平台专属 Release 标签 v2.3.0-win，上传 dist/Line-Puppy-Studio-2.3.0-Windows-x64-Setup.exe 及 SHA256SUMS 文件。
 3. 确认下载地址、文件大小及 SHA-256，再更新 README 下载入口。Windows 客户端会按照平台和架构过滤安装包。
 
 ## macOS 独立发布
