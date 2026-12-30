@@ -10,10 +10,10 @@
 
 | 系统 | 安装包 |
 | --- | --- |
-| Windows 10 / 11（64 位） | [下载 v2.2.1 安装程序（EXE，98 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.1/Line-Puppy-Studio-2.2.1-Windows-x64-Setup.exe) |
+| Windows 10 / 11（64 位） | [下载 v2.2.2 Windows 安装程序（EXE，98 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.2-win/Line-Puppy-Studio-2.2.2-Windows-x64-Setup.exe) |
 | macOS 12 及以上（Apple 芯片 / Intel） | [下载 v2.2.0 通用安装包（PKG，207 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.0/Line-Puppy-Studio-2.2.0-macOS-universal.pkg) |
 
-发布说明和 SHA-256 校验文件见 [Windows v2.2.1](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.1) 和 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。Windows v2.2.2 源码已准备，安装包发布到 Release 后再更新下载入口。
+发布说明和 SHA-256 校验文件见 [Windows v2.2.2](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.2-win) 和 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。
 
 ## 互动展示
 

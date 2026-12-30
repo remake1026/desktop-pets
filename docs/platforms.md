@@ -4,7 +4,7 @@
 
 | 平台 | 发布版本 | 原生组件 | 构建 |
 | --- | --- | --- | --- |
-| Windows 10 / 11 x64 | v2.2.1（v2.2.2 待发布） | native/TypingKeycaps.cs、ScrollListener.cs、MusicListener.cs、AudioSessions.cs | npm run dist:win |
+| Windows 10 / 11 x64 | v2.2.2 | native/TypingKeycaps.cs、ScrollListener.cs、MusicListener.cs、AudioSessions.cs | npm run dist:win |
 | macOS 12+ | v2.2.0 | native/TypingKeycaps.swift、MacInputListener.swift、MacMusicListener.swift | npm run dist:mac |
 
 ## Windows 独立发布
