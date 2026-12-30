@@ -26,7 +26,9 @@
     ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
     ${If} $0 != ""
       ${IfNot} ${FileExists} "$DESKTOP\${SHORTCUT_NAME}.lnk"
-        StrCpy $desktopChoice ${BST_UNCHECKED}
+        ${IfNot} ${FileExists} "$DESKTOP\线条小狗控制台.lnk"
+          StrCpy $desktopChoice ${BST_UNCHECKED}
+        ${EndIf}
       ${EndIf}
       ReadRegStr $1 HKCU "${STUDIO_RUN_KEY}" "${STUDIO_NAME}"
       ${If} $1 == '$\"$0\${APP_EXECUTABLE_FILENAME}$\" --background'
@@ -84,14 +86,16 @@
       ${If} $desktopChoice == ${BST_CHECKED}
         ClearErrors
         SetOutPath "$INSTDIR"
-        CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 SW_SHOWNORMAL "" "线条小狗控制台"
+        CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 SW_SHOWNORMAL "" "线条小狗"
         ${If} ${Errors}
           MessageBox MB_ICONEXCLAMATION|MB_OK "未能创建桌面快捷方式，请从开始菜单打开控制台。" /SD IDOK
         ${Else}
           WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+          Delete "$DESKTOP\线条小狗控制台.lnk"
         ${EndIf}
       ${Else}
         Delete "$newDesktopLink"
+        Delete "$DESKTOP\线条小狗控制台.lnk"
       ${EndIf}
       ${If} $loginChoice == ${BST_CHECKED}
         ClearErrors

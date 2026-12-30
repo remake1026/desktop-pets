@@ -1,12 +1,12 @@
 # 线条小狗桌面客户端
 
-从 [GitHub Releases 下载 2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。安装前请先从菜单栏或系统托盘退出旧版本和 Demo。安装后的应用包含小狗悬浮窗、系统托盘 / 菜单栏和独立设置窗口。
+从 GitHub Releases 下载：[Windows v2.2.1](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.1) 或 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。Windows v2.2.2 安装包待发布。安装前请先从菜单栏或系统托盘退出旧版本和 Demo。安装后的应用包含小狗悬浮窗、系统托盘 / 菜单栏和独立设置窗口。
 
 ## 使用
 
-- 在 Windows 10 / 11 x64 上运行 `Line-Puppy-Studio-2.2.0-Windows-x64-Setup.exe`。点击「安装」使用默认目录，或点击「浏览」选择可写入的磁盘和目录。安装完成后可分别选择创建桌面快捷方式、开机自启和立即打开。首次安装默认勾选第一项和第三项。开机自启时只显示桌宠。
+- 在 Windows 10 / 11 x64 上运行已发布版本的 `Line-Puppy-Studio-<版本>-Windows-x64-Setup.exe`。点击「安装」使用默认目录，或点击「浏览」选择可写入的磁盘和目录。安装完成后可分别选择创建桌面快捷方式、开机自启和立即打开。首次安装默认勾选第一项和第三项。开机自启时只显示桌宠。
 - 在 macOS 12 及以上双击 `Line-Puppy-Studio-2.2.0-macOS-universal.pkg`，按提示安装后，从「应用程序」打开 Line Puppy Studio。Apple 芯片和 Intel Mac 使用同一个安装包。
-- 从托盘 / 菜单栏选择“打开小狗控制台”。
+- Windows v2.2.2 起托盘左键直接打开控制台，右键打开菜单；macOS 从菜单栏选择“打开小狗控制台”。
 - 控制台按鼠标、键盘、定时、软件、通用设置分组。更改后点击“保存修改”，桌宠同步更新。退出客户端后设置会保留。
 - 关闭控制台后桌宠继续运行；隐藏小狗后可从托盘重新显示；完全退出请使用托盘的“退出”。
 

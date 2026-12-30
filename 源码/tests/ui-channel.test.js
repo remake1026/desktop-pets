@@ -87,8 +87,20 @@ test('git publisher pushes only ui.json, then withdraws without changing default
   for (const [seq, css] of [style, '.sidebar{color:blue}', ''].entries()) {
     push(remote, 'ui-live', sign(css, seq), publicKey);
     assert.equal(git('ls-tree','--name-only','ui-live'), 'ui.json');
+    assert.equal(git('rev-list','--count','ui-live'), '1');
     assert.equal(readPackage(git('show','ui-live:ui.json'), publicKey).css, css);
     assert.equal(git('symbolic-ref','HEAD'), 'refs/heads/main');
   }
   assert.throws(() => push(remote, 'ui-live', sign(style), publicKey));
+  assert.throws(() => push(remote, 'main', sign(style), publicKey));
+
+  // Simulate a legacy branch with multiple commits, then prune without changing its signed package.
+  const latest = git('show','ui-live:ui.json');
+  const legacy = git('-c','user.name=Test','-c','user.email=test@example.com','commit-tree','ui-live^{tree}','-p','ui-live','-m','Legacy history');
+  git('update-ref','refs/heads/ui-live',legacy);
+  assert.equal(git('rev-list','--count','ui-live'), '2');
+  push(remote, 'ui-live', null, publicKey, { preserveCurrent: true });
+  assert.equal(git('rev-list','--count','ui-live'), '1');
+  assert.equal(git('show','ui-live:ui.json'), latest);
+  assert.equal(git('symbolic-ref','HEAD'), 'refs/heads/main');
 });

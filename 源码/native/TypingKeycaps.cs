@@ -44,7 +44,7 @@ internal sealed class TypingKeycaps : NativeWindow, IDisposable
     {
         public string Face;
         public long Start;
-        public float Offset, Speed, Drift, Phase;
+        public float Offset, Height, Speed, Drift, Phase;
     }
 
     private const int Capacity = 28;
@@ -227,11 +227,46 @@ internal sealed class TypingKeycaps : NativeWindow, IDisposable
     private void Launch(Key key)
     {
         if (flying.Count == Capacity) flying.RemoveAt(0);
-        key.Offset = (float)(random.NextDouble() * 2 - 1);
+        long now = clock.ElapsedMilliseconds;
+        // Begin each verified key's flight at its actual display time, not while UIA is checking it.
+        key.Start = now;
         key.Drift = (float)(random.NextDouble() * 3 - 1.5);
         key.Speed = (float)(1.7 + random.NextDouble() * 1.1);
         key.Phase = (float)(random.NextDouble() * 2 * Math.PI);
+        float center = launch / (float)side;
+        float origin = center + (float)(random.NextDouble() * 1.2 - 0.6);
+        float phase = (float)(random.NextDouble() * 2 * Math.PI);
+        PointF best = new PointF(center, 0.85f);
+        float bestClearance = -1;
+        // Search outward in a loose spiral instead of starting every character in the same spot.
+        // Evaluate already flying keys at this moment so bursts received together also separate.
+        for (int i = 0; i < 120; ++i)
+        {
+            float radius = 0.35f * (float)Math.Sqrt(i);
+            float angle = phase + i * 2.399963f;
+            var point = new PointF(
+                Math.Max(1, Math.Min(frame.Width / (float)side - 1, origin + (float)Math.Cos(angle) * radius)),
+                0.85f + (float)Math.Abs(Math.Sin(angle)) * radius * 0.82f);
+            float clearance = float.MaxValue;
+            foreach (Key other in flying)
+            {
+                PointF occupied = FlightPoint(other, now);
+                clearance = Math.Min(clearance, Math.Max(Math.Abs(occupied.X - point.X), Math.Abs(occupied.Y - point.Y)));
+            }
+            if (clearance > bestClearance) { best = point; bestClearance = clearance; }
+            if (clearance >= 1.18f) break;
+        }
+        key.Offset = best.X - center - (float)Math.Sin(key.Phase) * 0.35f;
+        key.Height = best.Y;
         flying.Add(key);
+    }
+
+    private PointF FlightPoint(Key key, long now)
+    {
+        float age = Math.Max(0, (now - key.Start) / 1000f);
+        float wave = (float)Math.Sin(key.Phase + age * 3);
+        float x = launch / (float)side + key.Offset + key.Drift * age + wave * 0.35f;
+        return new PointF(Math.Max(1, Math.Min(frame.Width / (float)side - 1, x)), key.Height + age * key.Speed);
     }
 
     private void Draw(long now)
@@ -245,9 +280,8 @@ internal sealed class TypingKeycaps : NativeWindow, IDisposable
             {
                 float age = (now - key.Start) / 1000f;
                 float wave = (float)Math.Sin(key.Phase + age * 3);
-                float x = launch + side * (key.Offset + key.Drift * age + wave * 0.35f);
-                float y = frame.Height - side * (0.8f + age * key.Speed);
-                g.TranslateTransform(Math.Max(side, Math.Min(frame.Width - side, x)), y);
+                PointF point = FlightPoint(key, now);
+                g.TranslateTransform(point.X * side, frame.Height - side * point.Y);
                 g.RotateTransform(6 * wave);
                 PaintKey(g, key.Face, Math.Min(1, (Lifetime - now + key.Start) / 380f));
                 g.ResetTransform();

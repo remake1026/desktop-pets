@@ -1,4 +1,11 @@
 const $ = selector => document.querySelector(selector);
+// Published themes can change the animated toolbar's height at runtime.
+const toolbar = $('.toolbar');
+if (toolbar) {
+  const alignBrand = () => document.documentElement.style.setProperty('--console-header-height', `${toolbar.getBoundingClientRect().height}px`);
+  new ResizeObserver(alignBrand).observe(toolbar);
+  alignBrand();
+}
 const { groups, features, defaults, validate } = PetSettings;
 let draft = defaults(), baseline = JSON.stringify(draft), runtime = {}, currentGroup = 'mouse', saving = false, toastTimer;
 const iconPaths = {

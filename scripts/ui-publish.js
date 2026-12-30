@@ -33,9 +33,10 @@ function pack(css, until, key, publicKey, revision = Date.now()) {
   return body;
 }
 
-function push(remote, branch, body, publicKey) {
+function push(remote, branch, body, publicKey, { preserveCurrent = false } = {}) {
+  if (branch !== 'ui-live') throw Error('只允许覆盖 ui-live 发布分支，已停止。');
   const { readPackage } = require('../源码/ui-channel');
-  const current = body === null ? null : readPackage(body, publicKey);
+  let current = body === null ? null : readPackage(body, publicKey);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'puppy-ui-'));
   // Publish just the signed bundle, never files from the application working tree.
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 90000,
@@ -43,20 +44,30 @@ function push(remote, branch, body, publicKey) {
   try {
     git('init', '--quiet', '-b', branch);
     const ref = 'refs/heads/' + branch;
+    let expected = '';
     if (git('ls-remote', '--heads', remote, ref).trim()) {
       git('fetch', '--quiet', '--depth=1', remote, ref);
+      expected = git('rev-parse', 'FETCH_HEAD').trim();
       if (git('ls-tree', '--name-only', 'FETCH_HEAD').trim() !== 'ui.json')
         throw Error('发布分支含其他文件，已停止以免覆盖。');
-      const previous = readPackage(git('show', 'FETCH_HEAD:ui.json'), publicKey);
-      if (current && previous.revision >= current.revision) throw Error('远端版本更新，请核对系统时间后重试。');
-      git('reset', '--quiet', '--soft', 'FETCH_HEAD');
-    }
+      const previousBody = git('show', 'FETCH_HEAD:ui.json');
+      const previous = readPackage(previousBody, publicKey);
+      if (preserveCurrent) {
+        body = previousBody;
+        current = previous;
+      } else if (current && previous.revision >= current.revision) {
+        throw Error('远端版本更新，请核对系统时间后重试。');
+      }
+    } else if (preserveCurrent) return false;
+    // Do not attach FETCH_HEAD as a parent: every publication is a new root commit.
     if (current) fs.writeFileSync(path.join(cwd, 'ui.json'), body, { flag: 'wx' });
     if (current) git('add', '--', 'ui.json');
     git('-c', 'user.name=Line Puppy Studio', '-c', 'user.email=ui@users.noreply.github.com',
       'commit', '--quiet', '--allow-empty', '-m',
       current ? (current.css ? 'Publish ' : 'Withdraw ') + current.revision : 'Permission check');
-    git('push', ...(current ? [] : ['--dry-run']), remote, 'HEAD:' + ref);
+    // Refuse to overwrite another publisher's concurrent update.
+    git('push', ...(current ? [] : ['--dry-run']), `--force-with-lease=${ref}:${expected}`, remote, 'HEAD:' + ref);
+    return true;
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 }
 
@@ -66,15 +77,19 @@ function run(action) {
     fs.rmSync(preview, { force: true });
     return console.log('已结束本机预览，恢复跟随线上界面。');
   }
-  if (!['preview', 'publish', 'withdraw', 'check'].includes(action)) throw Error('请选择预览、发布或撤回。');
+  if (!['preview', 'publish', 'withdraw', 'check', 'prune'].includes(action)) throw Error('请选择预览、发布、撤回或清理历史。');
   const { repository, branch, publicKey } = require(config);
   const { atomicWrite } = require('../源码/ui-channel');
-  if (!fs.existsSync(keyFile)) throw Error('本机缺少发布私钥，请从备份恢复 ' + keyFile);
   const remote = `https://github.com/${repository}.git`;
+  if (action === 'prune') {
+    const pruned = push(remote, branch, null, publicKey, { preserveCurrent: true });
+    return console.log(pruned ? '已清理 ui-live 历史，仅保留当前签名界面。' : '尚未发布过界面，无需清理。');
+  }
+  if (!fs.existsSync(keyFile)) throw Error('本机缺少发布私钥，请从备份恢复 ' + keyFile);
   if (action === 'check') {
     console.log('即将检查 GitHub 推送权限，不会上传任何改动。首次登录请按 Git 提示操作。');
     console.log('如终端询问 Password，请使用有该仓库写入权限的 GitHub 访问令牌。');
-    push(remote, branch, null);
+    push(remote, branch, null, publicKey);
     return console.log('Git 模拟推送成功。未更改线上界面。');
   }
   let css = '', until = 0;
@@ -94,7 +109,7 @@ function run(action) {
     atomicWrite(preview, body);
     return console.log('仅本机 Demo 生效。可在控制台检查效果，双击「结束预览」恢复。');
   }
-  push(remote, branch, body);
+  push(remote, branch, body, publicKey);
   fs.rmSync(preview, { force: true });
   console.log(css ? '已发布。客户端将在同步后应用。' : '已撤回。客户端将在同步后恢复默认界面。');
 }

@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   macos:
+    # Keep Windows-only tags out of macOS publishing.
+    if: ${{ github.event_name != 'release' || (!endsWith(github.event.release.tag_name, '-win') && !endsWith(github.event.release.tag_name, '-windows')) }}
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4

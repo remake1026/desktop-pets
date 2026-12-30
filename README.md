@@ -13,7 +13,7 @@
 | Windows 10 / 11（64 位） | [下载 v2.2.1 安装程序（EXE，98 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.1/Line-Puppy-Studio-2.2.1-Windows-x64-Setup.exe) |
 | macOS 12 及以上（Apple 芯片 / Intel） | [下载 v2.2.0 通用安装包（PKG，207 MB）](https://github.com/remake1026/desktop-pets/releases/download/v2.2.0/Line-Puppy-Studio-2.2.0-macOS-universal.pkg) |
 
-发布说明和 SHA-256 校验文件见 [Windows v2.2.1](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.1) 和 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。
+发布说明和 SHA-256 校验文件见 [Windows v2.2.1](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.1) 和 [macOS v2.2.0](https://github.com/remake1026/desktop-pets/releases/tag/v2.2.0)。Windows v2.2.2 源码已准备，安装包发布到 Release 后再更新下载入口。
 
 ## 互动展示
 
@@ -45,7 +45,7 @@
 
 1. 双击下载的 EXE。点击「浏览」可选择磁盘和安装目录，直接点击「安装」则使用默认位置。
 2. 在完成页选择「创建桌面快捷方式」「开机自启」和「立即打开线条小狗控制台」。首次安装默认勾选桌面快捷方式和立即打开。
-3. 点击「完成」。勾选开机自启后，登录 Windows 时小狗会在后台运行。也可以从开始菜单打开「线条小狗控制台」。
+3. 点击「完成」。勾选开机自启后，登录 Windows 时小狗会在后台运行。也可以从开始菜单打开小狗（v2.2.2 起快捷方式为「线条小狗」）。
 
 ### macOS 12 及以上
 
@@ -102,14 +102,27 @@ macOS 安装版：
 
 点击 Windows 系统托盘或 Mac 菜单栏的小狗图标，选择「退出」。
 
+## 源码结构与平台区分
+
+Windows 和 macOS 共用 Electron 主程序、控制台界面及动画素材，原生输入和音乐监听组件按平台独立维护。现有 Windows 更新不会改变已发布的 Mac 安装包。
+
+| 模块 | 文件位置 |
+| --- | --- |
+| 两端共用 | 源码/main.js、console.html、console.css、console.js、pet.js、settings.js、assets/ |
+| Windows | 源码/native/TypingKeycaps.cs、ScrollListener.cs、MusicListener.cs、AudioSessions.cs |
+| macOS | 源码/native/TypingKeycaps.swift、MacInputListener.swift、MacMusicListener.swift |
+| 安装打包 | Windows：源码/installer-resources/studio.nsh；macOS：源码/installer-resources/build-mac.sh |
+
+平台专属构建和发布约定见 [平台开发与发布](docs/platforms.md)。
+
 ## 开发说明
 
 在 `源码` 目录运行 `npm test`。在 macOS 上还可运行 `npm run test:desktop` 和 `npm run test:keycaps`。
 
 | 构建平台 | 命令 | 产物 |
 | --- | --- | --- |
-| Windows x64 | `npm run dist:win` | `dist/Line-Puppy-Studio-2.2.1-Windows-x64-Setup.exe` |
-| macOS | `npm run dist:mac` | `dist/Line-Puppy-Studio-2.2.1-macOS-universal.pkg` |
+| Windows x64 | `npm run dist:win` | `dist/Line-Puppy-Studio-2.2.2-Windows-x64-Setup.exe` |
+| macOS | `npm run dist:mac` | `dist/Line-Puppy-Studio-<版本>-macOS-universal.pkg` |
 
 [Demo 使用指南](DEMO.md) · [客户端构建说明](CLIENT.md) · [界面发布说明](界面发布/使用说明.md)
 

@@ -16,7 +16,8 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: 28px; line-height: 1.3; font-weight: 650; letter-spacing: -.025em; }
 h2 { font-size: 18px; font-weight: 650; }
 h3 { font-size: 15px; font-weight: 600; }
-.app-shell { display: flex; height: 100vh; min-height: 580px; overflow: hidden; }
+.window-titlebar { height: env(titlebar-area-height, 0px); background: #fff; -webkit-app-region: drag; }
+.app-shell { display: flex; height: calc(100vh - env(titlebar-area-height, 0px)); min-height: 580px; overflow: hidden; }
 .sidebar { width: 184px; flex: 0 0 184px; background: #eee9e1; display: flex; flex-direction: column; padding: 54px 14px 22px; }
 .brand { display: flex; align-items: center; gap: 6px; padding: 8px 4px 30px; }
 .brand img { width: 50px; height: 50px; object-fit: contain; transform: translate(-2px,-3px) scale(1.56); }
@@ -37,6 +38,10 @@ nav { display: flex; flex-direction: column; gap: 6px; }
 #version { color: var(--muted); }
 .workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .toolbar { height: 72px; flex: 0 0 72px; padding: 0 28px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; -webkit-app-region: drag; }
+/* Keep the brand and the live toolbar on the same horizontal header row. */
+.app-shell > .sidebar { padding-top: 0 !important; }
+.app-shell > .sidebar > .brand { height: var(--console-header-height, 72px); flex: 0 0 var(--console-header-height, 72px); margin-block: 0 !important; padding-block: 0 !important; align-items: center; }
+.app-shell > .sidebar > nav { margin-top: 24px; }
 .save-group { display: flex; align-items: center; gap: 15px; }
 #save-state { font-size: 12px; color: var(--muted); }
 .primary, .secondary { border: 0; border-radius: 8px; padding: 10px 17px; font-size: 13px; font-weight: 550; }
@@ -45,7 +50,7 @@ nav { display: flex; flex-direction: column; gap: 6px; }
 .secondary { background: #eee8df; }
 .secondary:hover { background: #e5dacd; }
 #main { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.catalog { padding: 32px 28px 20px; overflow-y: auto; min-width: 0; flex: 1; }
+.catalog { padding: 18px 28px 20px; overflow-y: auto; min-width: 0; flex: 1; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; gap: 15px; }
 .page-heading p { margin-top: 9px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .group-count { color: var(--muted); font-size: 12px; white-space: nowrap; }

@@ -25,9 +25,11 @@ if (isDemo) {
 const isMac = process.platform === "darwin";
 const isWindows = process.platform === "win32";
 const startupEntryName = "Line Puppy Studio";
+const windowsAppId = app.isPackaged ? "local.line-puppy.studio" : "local.line-puppy.studio.source";
+const windowsIcon = path.join(__dirname, "assets", "tray-icon.ico");
 
 if (isWindows) {
-  app.setAppUserModelId("local.line-puppy.studio");
+  app.setAppUserModelId(windowsAppId);
 }
 
 let petWindow = null;
@@ -88,9 +90,16 @@ function createConsoleWindow() {
   consoleWindow = new BrowserWindow({
     width: 1200, height: 820, minWidth: 940, minHeight: 640, title: isDemo ? "小狗控制台 · Demo" : "小狗控制台",
     backgroundColor: "#f8f7f3", show: false, autoHideMenuBar: true,
+    ...(isWindows ? { icon: windowsIcon, titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#565656", height: 30 } } : {}),
     ...(isMac ? { titleBarStyle: "hiddenInset" } : {}),
     webPreferences: { preload: path.join(__dirname, "console-preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  // Set the Windows taskbar button identity and icon explicitly.
+  if (isWindows) consoleWindow.setAppDetails({ appId: windowsAppId, appIconPath: app.isPackaged ? process.execPath : windowsIcon });
+  if (isWindows) {
+    consoleWindow.on("page-title-updated", event => event.preventDefault());
+    consoleWindow.setThumbnailToolTip("小狗控制台");
+  }
   consoleWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   consoleWindow.webContents.on("will-navigate", e => e.preventDefault());
   consoleWindow.webContents.on("will-prevent-unload", event => {
@@ -640,7 +649,7 @@ function createTray() {
       // Read the current state each time, including changes made in Task Manager.
       tray.popUpContextMenu(Menu.buildFromTemplate(buildUtilityMenu(true)));
     };
-    tray.on("click", showMenu);
+    tray.on("click", createConsoleWindow);
     tray.on("right-click", showMenu);
     return;
   }
