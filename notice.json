@@ -1,1 +1,1 @@
-{"payload":"{\"type\":\"greeting\",\"title\":\"一条测试～\",\"text\":\"1\",\"schema\":\"notice-v1\",\"revision\":1798624376334,\"until\":1798797176334}","signature":"75GGV+GSwsxmutU1iL8FQM4+25uaI1zTVgnWm4ARZfvN8GL3fq8EsLknhl/TkPCPx8D8aIthSY59WuJ6VjEUBw=="}
+{"payload":"{\"type\":\"greeting\",\"title\":\"新年快乐！\",\"text\":\"小白和小鸡毛祝你新年快乐！\\n愿新的一年，忙碌时有陪伴，闲下来有好心情。\",\"startsAt\":1798732800000,\"schema\":\"notice-v2\",\"revision\":1798628604477,\"until\":1798905600000}","signature":"jgB4M3jBdLgigQ+bBnwLicODcvYzMtMOYMQAsd9F+81Yic/inFuKtYvvlbEJaqlc9Ix2En5FnvpCIkCghiiXBw=="}
