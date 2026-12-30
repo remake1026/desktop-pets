@@ -82,7 +82,7 @@ test('verifies a download, preserves existing files and cleans up rejected downl
   assert.equal(blocked, true);
   assert.equal(fs.readFileSync(existing, 'utf8'), 'keep');
   assert.deepEqual(fs.readFileSync(saved), data);
-  await assert.rejects(downloadInstaller(session, { ...asset, digest: 'wrong' }, dir, () => {}), /verification/);
+  await assert.rejects(downloadInstaller(session, { ...asset, digest: 'wrong' }, dir, () => {}), /校验失败/);
   await assert.rejects(downloadInstaller(fakeSession('https://example.org/'), asset, dir, () => {}), /location/);
   assert.equal(fs.readdirSync(dir).length, 2);
 });

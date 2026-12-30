@@ -37,15 +37,6 @@
     </div>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
-  <dialog id="update-dialog" aria-labelledby="update-title" aria-describedby="update-info">
-    <h2 id="update-title"></h2>
-    <p id="update-info"></p>
-    <ul id="update-notes" hidden></ul>
-    <div class="dialog-actions">
-      <button id="update-later" class="secondary" autofocus>稍后再说</button>
-      <button id="download-update" class="primary">立即更新</button>
-    </div>
-  </dialog>
   <dialog id="gif-picker" class="gif-picker" aria-labelledby="gif-picker-title" aria-describedby="gif-picker-help">
     <header class="picker-heading">
       <div><h2 id="gif-picker-title">编辑设置</h2><p id="gif-picker-help"></p></div>
@@ -142,6 +133,6 @@
     <div class="dialog-actions"><button id="keep-timer" class="secondary" autofocus>取消</button><button id="confirm-delete" class="primary">确认删除</button></div>
   </dialog>
   <dialog id="reset-dialog" aria-labelledby="reset-title" aria-describedby="reset-description"><h2 id="reset-title"></h2><p id="reset-description"></p><div class="dialog-actions"><button id="cancel-reset" class="secondary">保留设置</button><button id="confirm-reset" class="primary">恢复默认</button></div></dialog>
-  <script src="settings.js"></script><script src="console.js"></script>
+  <script src="settings.js"></script><script src="update-prompt.js"></script><script src="console.js"></script>
 </body>
 </html>

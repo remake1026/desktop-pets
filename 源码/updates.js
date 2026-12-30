@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const delta = require('./delta');
 
 const repository = 'remake1026/desktop-pets';
 const releasesURL = `https://api.github.com/repos/${repository}/releases?per_page=30`;
@@ -50,6 +51,16 @@ function selectRelease(releases, current, platform, arch) {
         version, kind, name: asset.name, size: asset.size, url, digest: asset.digest.toLowerCase(),
         notes: String(release.body || '').trim().slice(0, 4000)
       };
+      if (kind === 'studio' && (platform === 'darwin' ? asset.name.endsWith('universal.pkg') : arch === 'x64')) {
+        const file = delta.packageName({ platform, from: current, to: version });
+        const patch = release.assets.find(item => item.name === file);
+        const patchURL = `https://github.com/${repository}/releases/download/${release.tag_name}/${file}`;
+        if (patch?.state === 'uploaded' && Number.isSafeInteger(patch.size) && patch.size > 0 &&
+            patch.size < asset.size && patch.size <= delta.maxBytes && patch.browser_download_url === patchURL &&
+            /^sha256:[0-9a-f]{64}$/i.test(patch.digest)) {
+          latest.delta = { name: file, url: patchURL, size: patch.size, digest: patch.digest.toLowerCase() };
+        }
+      }
     }
   }
   return latest;
@@ -113,16 +124,19 @@ function receiveFile(session, asset, destination, onProgress) {
   });
 }
 
+async function receiveVerified(session, asset, temp, onProgress) {
+  await receiveFile(session, asset, temp, onProgress);
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(temp)) hash.update(chunk);
+  if ('sha256:' + hash.digest('hex') !== asset.digest || (await fs.promises.stat(temp)).size !== asset.size)
+    throw new Error('下载校验失败。');
+}
+
 async function downloadInstaller(session, asset, downloads, onProgress) {
   const staging = await fs.promises.mkdtemp(path.join(downloads, '.line-puppy-'));
   const temp = path.join(staging, asset.name);
   try {
-    await receiveFile(session, asset, temp, onProgress);
-    const hash = createHash('sha256');
-    for await (const chunk of fs.createReadStream(temp)) hash.update(chunk);
-    if ('sha256:' + hash.digest('hex') !== asset.digest || (await fs.promises.stat(temp)).size !== asset.size) {
-      throw new Error('Installer verification failed');
-    }
+    await receiveVerified(session, asset, temp, onProgress);
     const { name, ext } = path.parse(asset.name);
     for (let i = 0; ; i++) {
       const file = path.join(downloads, i ? `${name} (${i})${ext}` : asset.name);
@@ -138,4 +152,14 @@ async function downloadInstaller(session, asset, downloads, onProgress) {
   }
 }
 
-module.exports = { checkRelease, selectRelease, downloadInstaller };
+async function prepareDelta(session, update, root, directory, current, onProgress) {
+  const file = path.join(directory, 'update.delta');
+  await receiveVerified(session, update.delta, file, onProgress);
+  const data = delta.unpack(fs.readFileSync(file), { platform: process.platform, from: current, to: update.version });
+  delta.prepare(root, directory, data);
+  // The helper must run outside the archive it is replacing.
+  for (const name of ['delta.js', 'update-key.json'])
+    fs.writeFileSync(path.join(directory, name), fs.readFileSync(path.join(__dirname, name)), { flag: 'wx' });
+}
+
+module.exports = { checkRelease, selectRelease, downloadInstaller, prepareDelta, compare, releasesURL };

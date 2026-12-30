@@ -1,6 +1,6 @@
 {
   "name": "line-puppy-studio",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "private": true,
   "description": "线条小狗桌宠与本地可视化控制台",
   "author": "remake1026",
@@ -15,7 +15,7 @@
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:mac": "bash installer-resources/build-mac.sh",
     "dist:win:cross": "electron-builder --win nsis --x64 --config.win.signExecutable=false --publish never",
-    "test": "node --test tests/settings.test.js tests/scroll.test.js tests/updates.test.js tests/ui-channel.test.js tests/startup.test.js",
+    "test": "node --test tests/settings.test.js tests/scroll.test.js tests/updates.test.js tests/ui-channel.test.js tests/startup.test.js tests/delta.test.js",
     "test:keycaps": "bash tests/keycaps.sh",
     "test:desktop": "node tests/console-electron.js",
     "demo": "electron . --demo"
@@ -35,7 +35,11 @@
       "index.html",
       "main.js",
       "updates.js",
+      "update-prompt.js",
+      "delta.js",
+      "update-key.json",
       "ui-channel.js",
+      "notices.js",
       "ui-channel.json",
       "pet.js",
       "preload.js",

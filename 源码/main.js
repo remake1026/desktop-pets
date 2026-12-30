@@ -5,6 +5,7 @@ const Settings = require("./settings");
 const Updates = require("./updates");
 const { createChannel } = require("./ui-channel");
 let uiChannel;
+let notices;
 const appVersion = require("./package.json").version;
 const { readGifDuration } = require("./gif");
 const { randomUUID } = require("crypto");
@@ -14,7 +15,7 @@ function customGifBaseUrl() { return pathToFileURL(customGifDirectory() + path.s
 const { spawn } = require("child_process");
 const { createInterface } = require("readline");
 
-const isDemo = process.argv.includes("--demo");
+const isDemo = !app.isPackaged && process.argv.includes("--demo");
 if (isDemo) {
   app.setName("线条小狗 Demo");
   const demoData = path.join(__dirname, "..", ".demo-data");
@@ -68,6 +69,7 @@ function persistSettings(next, { libraryOnly = false } = {}) {
   }
   settings = validated;
   settingsLoadError = "";
+  // Importing a library item must not overwrite a draft or restart desktop animations.
   if (libraryOnly) return settings;
   applyWindowSettings();
   for (const win of [petWindow, consoleWindow]) if (win && !win.isDestroyed()) win.webContents.send("settings:changed", settings);
@@ -105,7 +107,10 @@ function createConsoleWindow() {
   consoleWindow.webContents.on("will-prevent-unload", event => {
     const choice = dialog.showMessageBoxSync(consoleWindow, { type: "question", buttons: ["继续编辑", "放弃修改并关闭"], defaultId: 0, cancelId: 0, message: "还有未保存的修改", detail: "关闭后，未保存的设置会丢失。" });
     if (choice === 1) event.preventDefault();
-    else quitting = false;
+    else {
+      quitting = false;
+      installRequested = false;
+    }
   });
   consoleWindow.once("ready-to-show", () => { if (!consoleWindow?.isDestroyed()) consoleWindow.show(); });
   consoleWindow.on("closed", () => { consoleWindow = null; });
@@ -123,16 +128,46 @@ function requireConsole(event) {
 
 let availableUpdate = null, checking = null, downloading = false, lastNotice = null;
 let downloadPercent = 0, noticePending = false;
+let updateStage = null;
+let installRequested = false;
+function activeNotice() {
+  const item = notices?.active();
+  return item?.type === 'greeting' ? item : null;
+}
+function deliverNotice(item) {
+  sendUpdate('notices:changed', activeNotice());
+  if (item?.type === 'update') {
+    if (Updates.compare(item.version, appVersion) > 0 && availableUpdate?.version !== item.version)
+      void checkUpdates(true);
+    return;
+  }
+  if (item?.type === 'greeting' && !consoleWindow?.isVisible() && Notification.isSupported()) {
+    const notification = new Notification({ title: item.title, body: item.text.slice(0, 120) });
+    notification.on('click', () => {
+      if (activeNotice()?.revision === item.revision) createConsoleWindow();
+    });
+    notification.show();
+  }
+}
+ipcMain.on('notices:dismiss', (event, revision) => {
+  if (event.sender === consoleWindow?.webContents) notices?.dismiss(revision);
+});
+function canInstallDelta() {
+  return app.isPackaged && !isDemo && Boolean(availableUpdate?.delta);
+}
 function updateInfo() {
   if (!availableUpdate) return null;
-  const { version, notes, kind, size, name } = availableUpdate;
-  return { version, notes, kind, size, name, progress: downloading ? downloadPercent : null };
+  const { version, notes, kind, name } = availableUpdate;
+  const notice = notices?.active();
+  const customNotes = kind === 'studio' && notice?.type === 'update' && notice.version === version && notice.text;
+  return { version, notes: customNotes || notes, kind, name,
+    ready: Boolean(updateStage?.executable), progress: downloading ? downloadPercent : null };
 }
 function sendUpdate(channel, data) {
   if (consoleWindow && !consoleWindow.isDestroyed()) consoleWindow.webContents.send(channel, data);
 }
 async function checkUpdates(automatic) {
-  if (downloading) return { update: updateInfo() };
+  if (downloading || updateStage) return { update: updateInfo() };
   if (checking) {
     if (!automatic) checking.manual = true;
     return checking.promise;
@@ -178,8 +213,42 @@ ipcMain.handle("updates:check", event => {
 ipcMain.on("updates:dismiss", (event, name) => {
   if (event.sender === consoleWindow?.webContents && name === availableUpdate?.name) noticePending = false;
 });
-ipcMain.handle("updates:download", async (event, name) => {
-  requireConsole(event);
+function progress(percent) {
+  if (percent <= downloadPercent) return;
+  downloadPercent = percent;
+  sendUpdate("updates:progress", percent);
+}
+function clearStage() {
+  if (updateStage) {
+    try { fs.rmSync(updateStage.directory, { recursive: true, force: true }); }
+    catch (error) { console.warn("清理更新暂存目录失败", error.message); }
+  }
+  updateStage = null;
+}
+async function stageDelta(downloads) {
+  const root = path.dirname(isMac ? path.dirname(process.resourcesPath) : process.resourcesPath);
+  const directory = fs.mkdtempSync(path.join(app.getPath("userData"), "puppy-update-"));
+  updateStage = { directory, root, version: availableUpdate.version };
+  await Updates.prepareDelta(downloads, availableUpdate, root, directory, appVersion, percent => progress(Math.floor(percent * .85)));
+  let executable = process.execPath;
+  if (isWindows) {
+    // Windows keeps a running executable locked, including its embedded archive checksum.
+    executable = path.join(directory, "installer.exe");
+    fs.copyFileSync(process.execPath, executable);
+  }
+  updateStage.executable = executable;
+  progress(95);
+}
+function restartForUpdate() {
+  const { directory, root, version, executable } = updateStage;
+  const child = spawn(executable, [path.join(directory, "delta.js"), String(process.pid), root, appVersion, version], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, cwd: directory, stdio: "ignore",
+    detached: true, windowsHide: true
+  });
+  child.on("error", error => console.error("无法启动增量安装程序", error));
+  child.unref();
+}
+async function downloadUpdate(name, fullOnly = false) {
   if (checking) await checking.promise;
   if (downloading || !availableUpdate || name !== availableUpdate.name) {
     return { error: "版本信息已变化，请重新检查更新。" };
@@ -188,13 +257,24 @@ ipcMain.handle("updates:download", async (event, name) => {
   downloading = true;
   downloadPercent = 0;
   try {
-    const file = await Updates.downloadInstaller(session.fromPartition("puppy-updates"), availableUpdate,
-      app.getPath("downloads"), percent => {
-        if (percent === downloadPercent) return;
-        downloadPercent = percent;
-        sendUpdate("updates:progress", percent);
-      });
-    shell.showItemInFolder(file);
+    const downloads = session.fromPartition("puppy-updates");
+    if (!fullOnly && canInstallDelta()) {
+      try {
+        await stageDelta(downloads);
+        sendUpdate("updates:finished", "ready");
+        return { ready: true };
+      } catch (error) {
+        console.warn("增量更新不可用", error.message);
+        clearStage();
+      }
+    }
+    const file = await Updates.downloadInstaller(downloads, availableUpdate, app.getPath("downloads"),
+      percent => progress(Math.floor(percent * .95)));
+    if (app.isPackaged && availableUpdate.kind === "studio") {
+      const error = await shell.openPath(file);
+      if (error) throw Error(error);
+    } else shell.showItemInFolder(file);
+    progress(100);
     sendUpdate("updates:finished", true);
     return { ok: true };
   } catch {
@@ -203,9 +283,30 @@ ipcMain.handle("updates:download", async (event, name) => {
   } finally {
     downloading = false;
   }
+}
+ipcMain.handle("updates:download", (event, name) => {
+  requireConsole(event);
+  if (updateStage) return { error: "已有更新等待安装。" };
+  return downloadUpdate(name);
 });
+ipcMain.handle("updates:install", event => {
+  requireConsole(event);
+  if (!updateStage || downloading) return false;
+  installRequested = true;
+  app.quit();
+  return true;
+});
+async function startupUpdate() {
+  const fallback = process.argv.find(arg => arg.startsWith("--puppy-full-update="));
+  if (process.argv.includes("--puppy-updated")) sendUpdate("updates:installed", appVersion);
+  const { update } = await checkUpdates(!fallback);
+  if (fallback && update?.kind === "studio" && fallback === "--puppy-full-update=" + update.version) {
+    await downloadUpdate(update.name, true);
+  }
+}
 function runtimeInfo() {
-  return { platform: process.platform, version: appVersion, packaged: app.isPackaged, update: noticePending || downloading ? updateInfo() : null,
+  return { platform: process.platform, version: appVersion, packaged: app.isPackaged, update: noticePending || downloading || updateStage ? updateInfo() : null,
+    notice: activeNotice(),
     startup: isStartupEnabled(), settingsError: settingsLoadError,
     inputAvailable: isWindows ? Boolean(scrollListener) : Boolean(macInputListener),
     musicAvailable: Boolean(musicListener) && musicState !== "unknown",
@@ -219,7 +320,16 @@ async function copyGif(chosen) {
   if (data.length > 20 * 1024 * 1024) throw new Error("请选择 20 MB 以内的 GIF 文件。");
   const durationMs = readGifDuration(data);
   const asset = `custom-${randomUUID()}.gif`;
-  await fs.promises.writeFile(path.join(customGifDirectory(), asset), data, { flag: "wx", mode: 0o600 });
+  const destination = path.join(customGifDirectory(), asset);
+  const handle = await fs.promises.open(destination, "wx", 0o600);
+  try {
+    await handle.writeFile(data);
+    await handle.close();
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await fs.promises.rm(destination, { force: true });
+    throw error;
+  }
   return { asset, metadata: { name: path.basename(chosen).slice(0, 160), durationMs } };
 }
 
@@ -233,25 +343,26 @@ ipcMain.handle("gif:import", async (event, remaining, folder) => {
   const limit = Math.min(remaining, 100 - Object.keys(settings.customAssets).length);
   if (!Number.isInteger(limit) || result.filePaths.length > limit)
     throw new Error(`本地素材最多保留 100 个 GIF，本次最多可导入 ${Math.max(0, limit)} 个。`);
-  await fs.promises.mkdir(customGifDirectory(), { recursive: true });
   const files = [];
   try {
-    for (const chosen of result.filePaths) {
-      files.push(await copyGif(chosen));
-    }
-    // Commit only the new library entries, even if the editor has unsaved changes.
+    fs.mkdirSync(customGifDirectory(), { recursive: true });
+    for (const chosen of result.filePaths) files.push(await copyGif(chosen));
     const customAssets = { ...settings.customAssets };
     for (const { asset, metadata } of files) {
       if (settings.gifFolders.includes(folder)) metadata.folder = folder;
       customAssets[asset] = metadata;
     }
     persistSettings({ ...settings, customAssets }, { libraryOnly: true });
+    return { files, assetBaseUrl: customGifBaseUrl() };
   } catch (error) {
-    for (const { asset } of files) fs.rmSync(path.join(customGifDirectory(), asset), { force: true });
-    const failed = result.filePaths[files.length];
-    throw new Error(`${failed ? path.basename(failed) : 'GIF'} 导入失败，已取消本次导入。 ${error.message}`);
+    // Only roll back copies from a failed batch, never a successful import.
+    for (const { asset } of files) {
+      try { fs.rmSync(path.join(customGifDirectory(), asset), { force: true }); }
+      catch (cleanupError) { console.error("清理未完成的导入失败", cleanupError); }
+    }
+    if (error.code) throw new Error("无法读取或保存 GIF，请检查文件和存储空间后重试。");
+    throw new Error("导入失败。请检查 GIF 格式、尺寸和素材数量。");
   }
-  return { files, assetBaseUrl: customGifBaseUrl() };
 });
 ipcMain.handle("settings:save", (event, next) => {
   requireConsole(event);
@@ -334,12 +445,17 @@ if (!lock) {
     readSettings();
     uiChannel = createChannel({
       directory: app.getPath("userData"), notify: deliverUI,
-      demo: isDemo && !app.isPackaged,
+      demo: isDemo,
       fetch: (url, options) => net.fetch(url, options),
     });
     if (!process.env.LINE_PUPPY_TEST) {
       uiChannel.start();
       require("electron").powerMonitor.on("resume", uiChannel.refresh);
+      notices = require('./notices').createNotices({
+        directory: app.getPath('userData'), fetch: (url, options) => net.fetch(url, options), notify: deliverNotice
+      });
+      notices.start();
+      require("electron").powerMonitor.on("resume", notices.refresh);
     }
     if (isWindows) repairWindowsLoginItem();
 
@@ -370,7 +486,7 @@ if (!lock) {
     if (!process.env.LINE_PUPPY_TEST && isMac && !startMacInputListener()) registerMacSaveShortcut();
     if (!process.env.LINE_PUPPY_TEST && isWindows) startGlobalScrollListener();
     if (!process.env.LINE_PUPPY_TEST && (isMac || isWindows)) startMusicListener();
-    if (!process.env.LINE_PUPPY_TEST && !hasTaskCompleteFlag) void checkUpdates(true);
+    if (!process.env.LINE_PUPPY_TEST && !hasTaskCompleteFlag) void startupUpdate();
 
     if (hasTaskCompleteFlag) {
       pendingTaskComplete = true;
@@ -387,7 +503,10 @@ if (!lock) {
 
   // Keep the tray and input listeners if the user cancels the unsaved-edits prompt.
   app.on("will-quit", () => {
+    if (installRequested && updateStage?.executable) restartForUpdate();
+    else clearStage();
     uiChannel?.stop();
+    notices?.stop();
     if (isMac) globalShortcut.unregister("Command+S");
     if (musicListener) {
       musicListener.kill();

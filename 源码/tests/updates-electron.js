@@ -50,7 +50,8 @@ module.exports = async function testUpdates({ api, until, evaluate, capture }) {
     assert.ok(await evaluate('petConsole.downloadUpdate("other").then(v => v.error)'));
     await click('download-update');
     await until(() => evaluate('!$("#check-update").disabled'), 'download complete');
-    assert.equal(await evaluate('$("#toast").textContent'), '安装包已保存到下载文件夹，请手动安装。');
+    assert.equal(await evaluate('$("#update-progress").value'), 100);
+    assert.equal(await evaluate('$("#update-dialog").open'), false);
     assert.equal(revealed, path.join(temp, 'studio.txt'));
     assert.deepEqual(fs.readFileSync(revealed), data);
     console.log('PASS: manual/automatic update checks, staged notice, dismiss, offline, local download and verification');

@@ -8,7 +8,11 @@ contextBridge.exposeInMainWorld('petConsole', {
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
   dismissUpdate: name => ipcRenderer.send('updates:dismiss', name),
   downloadUpdate: name => ipcRenderer.invoke('updates:download', name),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateInstalled: callback => subscribe('updates:installed', callback),
   onUpdate: callback => subscribe('updates:available', callback),
+  onNotice: callback => subscribe('notices:changed', callback),
+  dismissNotice: revision => ipcRenderer.send('notices:dismiss', revision),
   onDownloadProgress: callback => subscribe('updates:progress', callback),
   onDownloadFinished: callback => subscribe('updates:finished', callback),
   async importGif(remaining, folder) {

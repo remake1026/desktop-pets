@@ -1,5 +1,5 @@
 const $ = selector => document.querySelector(selector);
-// Published themes can change the animated toolbar's height at runtime.
+// Keep the brand aligned with the toolbar when a published theme changes its height.
 const toolbar = $('.toolbar');
 if (toolbar) {
   const alignBrand = () => document.documentElement.style.setProperty('--console-header-height', `${toolbar.getBoundingClientRect().height}px`);
@@ -975,15 +975,16 @@ async function importGif(folder) {
     const imported = await petConsole.importGif(100 - availableAssets().length, folder);
     if (imported) {
       customAssetBaseUrl = imported.assetBaseUrl;
+      // Merge only the new files into the saved state. Other edits remain pending.
       const saved = JSON.parse(baseline);
       for (const {asset, metadata} of imported.files) {
         saved.customAssets[asset] = metadata;
         draft.customAssets[asset] = { ...metadata };
         if (!draft.gifFolders.includes(metadata.folder)) delete draft.customAssets[asset].folder;
-        editing.assets[asset] = { ...metadata };
-        if (folder) editing.assets[asset].folder = folder;
+        editing.assets[asset] = folder ? { ...metadata, folder } : { ...metadata };
       }
       baseline = JSON.stringify(saved);
+      refreshState();
       pickerAsset = editing.value[editing.slot] = imported.files[0].asset;
       $('#gif-search').value = '';
       renderGifLibrary(); updatePickerPreview();
@@ -1063,54 +1064,70 @@ $('#confirm-reset').addEventListener('click', async () => {
 $('#toggle-pet').addEventListener('click', async () => { try { runtime.petVisible = await petConsole.togglePet(); renderPetVisibility(); } catch (error) { toast(error.message); } });
 function renderPetVisibility() { $('#toggle-pet').textContent = runtime.petVisible ? '暂时隐藏小狗' : '显示桌面小狗'; $('.presence').innerHTML = `<i></i> ${runtime.petVisible ? '桌面陪伴中' : '小狗暂时隐藏'}`; $('.presence').classList.toggle('paused', !runtime.petVisible); }
 
-const checkButton = $('#check-update'), updateDialog = $('#update-dialog');
+const checkButton = $('#check-update'), updateDialog = createUpdateDialog();
 function updateButton(label = '检查更新', busy = false) {
   checkButton.disabled = busy;
   checkButton.textContent = label;
 }
 function presentUpdate(update) {
-  if (update.progress !== null) {
-    updateButton(`下载 ${update.progress}%`, true);
+  if (update.ready || update.progress !== null) {
+    showInstallProgress(updateDialog, update.progress ?? 95);
+    if (update.ready) installReadyUpdate();
     return;
   }
   // Keep the user's current edit open and wait until the modal is closed.
   const open = $('dialog[open]');
-  if (open && open !== updateDialog) {
+  if (open && (open !== updateDialog || open.classList.contains('greeting'))) {
     open.addEventListener('close', () => presentUpdate(update), { once: true });
     return;
   }
-  const original = update.kind === 'original';
-  $('#update-title').textContent = (original ? '原版线条小狗' : '发现新版本') + ' v' + update.version;
-  const size = (update.size / 1048576).toFixed(1);
-  $('#update-info').textContent = `当前版本 v${runtime.version} · ${size} MB\n` +
-    (original ? '这是原作者的独立应用，不会升级当前定制版。' : '下载完成后，请打开安装包完成更新。');
-  const notes = $('#update-notes');
-  notes.replaceChildren();
-  for (const line of (update.notes || '').split(/\r?\n/)) {
-    const text = line.trim().replace(/^(?:[-*+]\s+|[•·●]\s*|\d+[、.)]\s+)/, '').trim();
-    if (!text) continue;
-    const item = document.createElement('li');
-    item.textContent = text;
-    notes.append(item);
-  }
-  notes.hidden = !notes.childElementCount;
-  $('#download-update').textContent = original ? '下载原版' : '立即更新';
-  updateDialog.onclose = () => petConsole.dismissUpdate(update.name);
+  renderUpdateDialog(updateDialog, update, runtime.version);
+  updateDialog.onclose = () => {
+    petConsole.dismissUpdate(update.name);
+  };
   $('#download-update').onclick = async () => {
-    updateDialog.close();
-    updateButton('下载 0%', true);
+    if (isDirty() || saving) {
+      updateDialog.close();
+      toast('请先保存修改，再更新。');
+      return;
+    }
+    showInstallProgress(updateDialog, 0);
+    updateButton('正在安装…', true);
     try {
       const result = await petConsole.downloadUpdate(update.name);
-      if (result.error) { updateButton(); toast(result.error); }
+      if (result.error) { updateDialog.close(); updateButton(); toast(result.error); }
     } catch {
+      updateDialog.close();
       updateButton();
       toast('下载失败，请稍后重试。');
     }
   };
   if (!updateDialog.open) updateDialog.showModal();
-  notes.scrollTop = 0;
 }
-$('#update-later').onclick = () => updateDialog.close();
+let pendingNotice;
+function presentNotice(notice) {
+  pendingNotice = notice;
+  if (!notice) {
+    if (updateDialog.classList.contains('greeting')) updateDialog.close();
+    return;
+  }
+  const open = $('dialog[open]');
+  if (open) {
+    if (open === updateDialog && open.classList.contains('greeting')) return;
+    open.addEventListener('close', () => {
+      if (pendingNotice === notice) presentNotice(notice);
+    }, { once: true });
+    return;
+  }
+  renderGreeting(updateDialog, notice);
+  updateDialog.onclose = null;
+  updateDialog.oncancel = event => event.preventDefault();
+  $('#download-update').onclick = () => {
+    petConsole.dismissNotice(notice.revision);
+    updateDialog.close();
+  };
+  updateDialog.showModal();
+}
 checkButton.onclick = async () => {
   updateButton('检查中…', true);
   try {
@@ -1124,22 +1141,38 @@ checkButton.onclick = async () => {
     toast('暂时无法检查更新，请稍后重试。');
   }
 };
+function installReadyUpdate() {
+  petConsole.installUpdate().catch(() => {
+    updateDialog.close();
+    updateButton();
+    toast('安装未启动，请稍后重试。');
+  });
+}
 function setupUpdates() {
   updateButton();
   petConsole.onUpdate(presentUpdate);
-  petConsole.onDownloadProgress(percent => updateButton(`下载 ${percent}%`, true));
+  petConsole.onNotice(presentNotice);
+  petConsole.onUpdateInstalled(version => {
+    renderUpdateDialog(updateDialog, { version }, runtime.version);
+    showInstallProgress(updateDialog, 100);
+    setTimeout(() => updateDialog.close(), 600);
+  });
+  petConsole.onDownloadProgress(percent => showInstallProgress(updateDialog, percent));
   petConsole.onDownloadFinished(ok => {
+    if (ok === 'ready') return installReadyUpdate();
+    updateDialog.close();
     updateButton();
-    if (ok) toast('安装包已保存到下载文件夹，请手动安装。');
-    else toast('下载或校验失败，请检查网络和下载目录后重试。');
+    if (!ok) toast('更新失败，请稍后重试。');
   });
   if (runtime.update) presentUpdate(runtime.update);
+  if (runtime.notice) presentNotice(runtime.notice);
 }
 window.addEventListener('beforeunload', event => { if (isDirty() || (editing && ($('#rename-item-dialog').open || editing.original !== JSON.stringify(editing.value) || JSON.stringify(editing.folders) !== JSON.stringify(draft.gifFolders) || JSON.stringify(editing.assets) !== JSON.stringify(draft.customAssets)))) { event.preventDefault(); event.returnValue = ''; } });
 (async () => {
   try {
     if (!window.petConsole) throw new Error('请从桌面客户端打开控制台。');
     const data = await petConsole.load(); draft = validate(data.settings); runtime = data.runtime; customAssetBaseUrl = data.assetBaseUrl || ""; baseline = JSON.stringify(draft);
+    $('.app-shell').dataset.platform = runtime.platform;
     $('#version').textContent = `${runtime.platform === 'darwin' ? 'macOS' : runtime.platform === 'win32' ? 'Windows' : '桌面'} · v${runtime.version}`;
     render(); renderPetVisibility();
     setupUpdates();

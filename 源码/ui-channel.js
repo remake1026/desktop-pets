@@ -24,17 +24,17 @@ function validate(data) {
   return data;
 }
 
-function readPackage(body, publicKey = channel.publicKey) {
+function readPackage(body, publicKey = channel.publicKey, validatePayload = validate) {
   if (Buffer.byteLength(body) > limit) throw Error('界面包超过 1 MB。');
   const { payload, signature } = JSON.parse(body);
   if (typeof payload !== 'string' || typeof signature !== 'string' ||
       !verify(null, Buffer.from(payload), publicKey, Buffer.from(signature, 'base64')))
     throw Error('界面签名验证失败。');
-  return validate(JSON.parse(payload));
+  return validatePayload(JSON.parse(payload));
 }
 
-async function download(fetch) {
-  const result = await fetch(endpoint, {
+async function download(fetch, url = endpoint) {
+  const result = await fetch(url, {
     cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(12000)
   });
   if (!result.ok || Number(result.headers.get('content-length')) > limit)
@@ -103,4 +103,4 @@ function createChannel({ directory, fetch, notify, demo = false, publicKey = cha
   return { start, stop, render, refresh };
 }
 
-module.exports = { createChannel, validate, readPackage, download, atomicWrite, limit, endpoint };
+module.exports = { createChannel, validate, readPackage, download, atomicWrite, limit, endpoint, interval };

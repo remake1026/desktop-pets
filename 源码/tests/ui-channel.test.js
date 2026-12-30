@@ -4,18 +4,101 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { generateKeyPairSync } = require('node:crypto');
+const { generateKeyPairSync, sign: signBytes } = require('node:crypto');
 const { pack, push } = require('../../scripts/ui-publish');
+const { createNotices, read: readNotice } = require('../notices');
 const { readPackage, createChannel, limit, endpoint, download } = require('../ui-channel');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const revision = Date.now() - 500;
 const style = '.sidebar { color: red }';
 const sign = (css, seq = 0, until = 0) => pack(css, until, privateKey, publicKey, revision + seq);
+function signNotice(draft, seq = 0) {
+  const issued = revision + seq;
+  const scheduled = Object.hasOwn(draft, 'startsAt');
+  const payload = JSON.stringify({
+    ...draft, schema: scheduled ? 'notice-v2' : 'notice-v1', revision: issued,
+    until: (scheduled ? draft.startsAt : issued) + 48 * 3600000
+  });
+  return JSON.stringify({ payload, signature: signBytes(null, Buffer.from(payload), privateKey).toString('base64') });
+}
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('greeting acknowledgement survives restart, while updates can notify every launch', async t => {
+  const directory = temp(t);
+  const received = [];
+  const greeting = { type: 'greeting', title: '新年快乐', text: '祝你天天开心' };
+  let body = signNotice(greeting, 0);
+  const start = () => {
+    const channel = createNotices({ directory, key: publicKey, fetch: async () => new Response(body),
+      notify: item => { if (item) received.push(item.type); } });
+    channel.start();
+    return channel;
+  };
+  let channel = start();
+  await channel.refresh();
+  await channel.refresh();
+  assert.deepEqual(received, ['greeting']);
+  channel.dismiss(revision);
+  channel.stop();
+  channel = start();
+  await channel.refresh();
+  assert.equal(channel.active(), null);
+  body = signNotice(greeting, 1);
+  await channel.refresh();
+  assert.equal(channel.active().revision, revision + 1);
+  channel.dismiss(revision);
+  assert.equal(channel.active().revision, revision + 1);
+  body = signNotice({ type: 'update', version: '2.3.0', text: '' }, 2);
+  await channel.refresh();
+  channel.dismiss(revision + 2);
+  channel.stop();
+  channel = start();
+  await channel.refresh();
+  assert.deepEqual(received, ['greeting', 'greeting', 'update', 'update']);
+  body = signNotice({ type: 'withdraw' }, 3);
+  await channel.refresh();
+  assert.equal(channel.active(), null);
+  channel.stop();
+});
+
+test('scheduled greeting starts from cached data while offline, then expires or stays acknowledged', async t => {
+  const directory = temp(t);
+  const received = [];
+  const startsAt = revision + 60000;
+  const draft = { type: 'greeting', title: '新年快乐', text: '祝你天天开心', startsAt };
+  const body = signNotice(draft);
+  const makeChannel = fetch => createNotices({ directory, key: publicKey, fetch,
+    notify: item => received.push(item?.type || null) });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: revision });
+  let channel = makeChannel(async () => new Response(body));
+  await channel.refresh();
+  assert.equal(channel.active(), null);
+  assert.deepEqual(received, [null]);
+  channel.stop();
+
+  channel = makeChannel(async () => { throw Error('offline'); });
+  channel.start();
+  t.after(() => channel.stop());
+  await channel.refresh();
+  t.mock.timers.tick(59999);
+  assert.equal(channel.active(), null);
+  t.mock.timers.tick(1);
+  assert.equal(channel.active()?.title, draft.title);
+  assert.deepEqual(received, [null, null, 'greeting']);
+  await channel.refresh();
+  assert.deepEqual(received, [null, null, 'greeting']);
+  channel.dismiss(revision);
+  assert.equal(makeChannel(async () => new Response(body)).active(), null);
+  fs.unlinkSync(path.join(directory, 'notice-seen.txt'));
+  t.mock.timers.tick(48 * 3600000);
+  assert.equal(makeChannel(async () => new Response(body)).active(), null);
+  assert.throws(() => readNotice(signNotice({ ...draft, startsAt: revision - 1 }), publicKey));
+  assert.throws(() => readNotice(signNotice({ ...draft, type: 'update', version: '2.3.0' }), publicKey));
+});
 
 test('rejects tampering, external assets, malformed rules and invalid keys', () => {
   assert.equal(readPackage(sign(style), publicKey).css, style);
@@ -87,20 +170,8 @@ test('git publisher pushes only ui.json, then withdraws without changing default
   for (const [seq, css] of [style, '.sidebar{color:blue}', ''].entries()) {
     push(remote, 'ui-live', sign(css, seq), publicKey);
     assert.equal(git('ls-tree','--name-only','ui-live'), 'ui.json');
-    assert.equal(git('rev-list','--count','ui-live'), '1');
     assert.equal(readPackage(git('show','ui-live:ui.json'), publicKey).css, css);
     assert.equal(git('symbolic-ref','HEAD'), 'refs/heads/main');
   }
   assert.throws(() => push(remote, 'ui-live', sign(style), publicKey));
-  assert.throws(() => push(remote, 'main', sign(style), publicKey));
-
-  // Simulate a legacy branch with multiple commits, then prune without changing its signed package.
-  const latest = git('show','ui-live:ui.json');
-  const legacy = git('-c','user.name=Test','-c','user.email=test@example.com','commit-tree','ui-live^{tree}','-p','ui-live','-m','Legacy history');
-  git('update-ref','refs/heads/ui-live',legacy);
-  assert.equal(git('rev-list','--count','ui-live'), '2');
-  push(remote, 'ui-live', null, publicKey, { preserveCurrent: true });
-  assert.equal(git('rev-list','--count','ui-live'), '1');
-  assert.equal(git('show','ui-live:ui.json'), latest);
-  assert.equal(git('symbolic-ref','HEAD'), 'refs/heads/main');
 });

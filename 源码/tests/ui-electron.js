@@ -6,7 +6,7 @@ const { pack } = require('../../scripts/ui-publish');
 const { createChannel } = require('../ui-channel');
 
 module.exports = async function ({ api, evaluate, until }) {
-  const css = '.sidebar { background: #e1ece3; }';
+  const css = '.sidebar { background: #e1ece3; } .workspace > .toolbar::before, .workspace > .toolbar::after { content: ""; -webkit-app-region: drag; }';
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const revision = Date.now();
   let body = pack(css, 0, privateKey, publicKey, revision);
@@ -19,10 +19,14 @@ module.exports = async function ({ api, evaluate, until }) {
   try {
     const color = () => evaluate('getComputedStyle(document.querySelector(".sidebar")).backgroundColor');
     const original = await color();
+    const defaultRegion = await evaluate('getComputedStyle(document.body).webkitAppRegion');
     await evaluate('$("#enable-scroll").click(); window.beforeUpdate = $("#enable-scroll"); void 0');
     const draft = await evaluate('JSON.stringify(draft)');
     await ui.refresh();
     await until(async () => await color() === 'rgb(225, 236, 227)', 'live CSS applied');
+    assert.equal(await evaluate('document.querySelector("#published-ui").textContent'), css);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".toolbar"), "::after").webkitAppRegion'), defaultRegion);
+    assert.equal(await evaluate('getComputedStyle(document.querySelector(".toolbar"), "::before").pointerEvents'), 'none');
     body = pack('', 0, privateKey, publicKey, revision + 1);
     await ui.refresh();
     await until(async () => await color() === original, 'live CSS withdrawn');
